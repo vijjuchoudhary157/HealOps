@@ -100,7 +100,7 @@ describe('Authentication & Tasks Flow', () => {
 });
 
 describe('Incident Management & Alertmanager Webhook Flow', () => {
-  const webhookToken = process.env.ALERTMANAGER_WEBHOOK_TOKEN || 'HealOps_Alertmanager_Token_Secured_2026_x87b';
+  const webhookToken = process.env.ALERTMANAGER_WEBHOOK_TOKEN || 'test_webhook_token';
   let userToken = '';
   let incidentId = null;
   const testFingerprint = 'fp-test-1234567890';

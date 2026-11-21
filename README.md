@@ -3,7 +3,6 @@
 > **A Kubernetes-native reliability platform providing automated incident lifecycle management, telemetry-correlated root cause analysis, and human-approved self-healing remediation.**
 
 [![HealOps CI](https://github.com/vijjuchoudhary157/HealOps/actions/workflows/ci.yml/badge.svg)](https://github.com/vijjuchoudhary157/HealOps/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Kubernetes](https://img.shields.io/badge/Kubernetes-v1.28%2B-326CE5?logo=kubernetes&logoColor=white)](https://kubernetes.io/)
 [![Prometheus](https://img.shields.io/badge/Prometheus-v2.45-E6522C?logo=prometheus&logoColor=white)](https://prometheus.io/)
 [![Grafana](https://img.shields.io/badge/Grafana-v10.2-F46800?logo=grafana&logoColor=white)](https://grafana.com/)
@@ -78,7 +77,7 @@ flowchart TD
     subgraph SelfHealing["Controlled Self-Healing Engine"]
         UI -->|Operator Authorization Modal| API
         API -->|ServiceAccount: healops-remediation-sa| K8S_API["Kubernetes API Server"]
-        K8S_API -->|Zero-Downtime Rolling Restart| DEPLOY["healops-backend Deployment"]
+        K8S_API -->|Rolling Restart| DEPLOY["healops-backend Deployment"]
         API -->|Verify Rollout & /ready Probe| DEPLOY
     end
 ```
@@ -215,8 +214,9 @@ The self-healing remediation engine (`backend/src/services/remediation.service.j
 HealOps backend does not run as cluster administrator. Instead, remediation runs under a dedicated ServiceAccount:
 
 - **ServiceAccount:** `healops-remediation-sa` (`k8s/23-remediation-rbac.yaml`)
-- **Role:** `healops-remediation-role` scoped strictly to namespace `healops`.
-- **Allowed Verbs:** `get`, `list`, `patch` on resource `deployments`.
+- **Role:** `healops-backend-remediation-role` scoped strictly to namespace `healops`.
+- **Target Resource:** `deployments` restricted to `resourceNames: ["healops-backend"]`.
+- **Allowed Verbs:** `get`, `patch` (least-privilege; does not grant `list`, `create`, or `delete`).
 - **Prohibited Verbs:** Cannot delete pods, modify secrets, alter RBAC policies, or interact with other namespaces (`kube-system`, `default`).
 
 ### Application Security
@@ -513,7 +513,7 @@ To execute an end-to-end incident, RCA, and remediation demonstration in a local
 2. **Observe Firing Incident in UI:** Open [http://localhost:8090/incidents](http://localhost:8090/incidents) to observe the incoming firing incident.
 3. **Generate Root Cause Diagnostics:** Open the AI Analysis tab and click **"Run Incident Root Cause Diagnostics"**.
 4. **Approve Remediation:** Click **"Approve & Execute Remediation"**, check the authorization box, and confirm.
-5. **Verify Zero-Downtime Rollout:** Observe the rolling restart in Kubernetes:
+5. **Verify Rolling Restart Rollout:** Observe the rolling restart in Kubernetes:
    ```bash
    kubectl get pods -l app=healops-backend -n healops -w
    ```
@@ -548,6 +548,6 @@ To execute an end-to-end incident, RCA, and remediation demonstration in a local
 
 ---
 
-## 25. License & Terms
+## 25. Project Terms & Intended Use
 
-This project is open-source software developed for demonstration, educational, and Site Reliability Engineering research purposes.
+This project is developed for demonstration, educational, and Site Reliability Engineering research purposes. All rights reserved by the author.
