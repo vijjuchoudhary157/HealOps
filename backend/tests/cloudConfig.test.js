@@ -3,14 +3,17 @@ const cors = require('cors');
 const jwt = require('jsonwebtoken');
 const request = require('supertest');
 const {
+  isServerlessRuntime,
   isCloudDeployment,
   getDeploymentEnvironment,
+  getCloudPlatform,
   parseAllowedOrigins,
   isInviteCodeRequired,
   verifyRegistrationInviteCode,
   validateSecurityConfig,
   getJwtSecret,
 } = require('../src/config/security');
+const vercelEntryApp = require('../index');
 const { buildPoolConfig } = require('../src/db');
 const { buildCorsOptions } = require('../src/app');
 const errorHandler = require('../src/middleware/error.middleware');
@@ -195,6 +198,16 @@ describe('Phase 11B Cloud Compatibility & Security Configuration', () => {
     it('preserves non-SSL local Docker/Kubernetes URLs when DATABASE_SSL is unset', () => {
       const cfg = buildPoolConfig('postgres://healops:healops_pass@postgres:5432/healops', {});
       expect(cfg.ssl).toBeUndefined();
+      expect(cfg.max).toBeUndefined();
+    });
+
+    it('applies conservative connection pooling limits in Vercel serverless runtime', () => {
+      const cfg = buildPoolConfig('postgres://user:pass@ep-pooler.ap-southeast-1.aws.neon.tech/healops?sslmode=require', {
+        VERCEL: '1',
+      });
+      expect(cfg.max).toBe(3);
+      expect(cfg.idleTimeoutMillis).toBe(5000);
+      expect(cfg.connectionTimeoutMillis).toBe(10000);
     });
   });
 
@@ -205,12 +218,25 @@ describe('Phase 11B Cloud Compatibility & Security Configuration', () => {
       process.env = { ...origEnv };
     });
 
-    it('detects cloud deployment via DEPLOYMENT_ENV=cloud or RENDER=true', () => {
+    it('detects cloud deployment via VERCEL=1, DEPLOYMENT_ENV=cloud, or RENDER=true', () => {
+      expect(isServerlessRuntime({ VERCEL: '1' })).toBe(true);
+      expect(isServerlessRuntime({})).toBe(false);
+      expect(isCloudDeployment({ VERCEL: '1' })).toBe(true);
       expect(isCloudDeployment({ DEPLOYMENT_ENV: 'cloud' })).toBe(true);
       expect(isCloudDeployment({ RENDER: 'true' })).toBe(true);
       expect(isCloudDeployment({ DEPLOYMENT_ENV: 'docker-compose' })).toBe(false);
+      expect(getDeploymentEnvironment({ VERCEL: '1' })).toBe('cloud');
       expect(getDeploymentEnvironment({ DEPLOYMENT_ENV: 'cloud' })).toBe('cloud');
       expect(getDeploymentEnvironment({})).toBe('docker-compose');
+      expect(getCloudPlatform({ VERCEL: '1' })).toBe('vercel');
+    });
+
+    it('exports Express app cleanly from Vercel entry point backend/index.js without binding a port', async () => {
+      expect(typeof vercelEntryApp).toBe('function');
+      expect(typeof vercelEntryApp.use).toBe('function');
+      const res = await request(vercelEntryApp).get('/health');
+      expect(res.statusCode).toBe(200);
+      expect(res.body.status).toBe('healthy');
     });
 
     it('reports Kubernetes unavailable when no in-cluster token or API URL exists', () => {
@@ -227,6 +253,29 @@ describe('Phase 11B Cloud Compatibility & Security Configuration', () => {
       expect(res.available).toBe(false);
       expect(res.result).toEqual([]);
       expect(res.error).toMatch(/not configured/i);
+    });
+
+    it('recovers cleanly when ensureInitialized encounters a transient DB failure', async () => {
+      const { pool } = require('../src/db');
+      const { ensureInitialized, resetInitState, REQUIRED_TABLES } = require('../src/db/init');
+
+      resetInitState();
+      const querySpy = jest
+        .spyOn(pool, 'query')
+        .mockRejectedValueOnce(new Error('Neon cold start timeout'))
+        .mockResolvedValueOnce({
+          rows: REQUIRED_TABLES.map(t => ({ table_name: t })),
+        });
+
+      try {
+        await expect(ensureInitialized()).rejects.toThrow('Neon cold start timeout');
+        // Second call must retry and succeed instead of staying poisoned
+        await expect(ensureInitialized()).resolves.toBeUndefined();
+        expect(querySpy).toHaveBeenCalledTimes(2);
+      } finally {
+        querySpy.mockRestore();
+        resetInitState();
+      }
     });
   });
 });

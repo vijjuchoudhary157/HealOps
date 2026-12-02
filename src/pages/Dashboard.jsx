@@ -185,7 +185,7 @@ export default function Dashboard() {
               {systemStatus?.environment === 'kubernetes'
                 ? 'kubernetes-cluster'
                 : systemStatus?.environment === 'cloud'
-                ? 'cloud-hosted (render + neon)'
+                ? `cloud-hosted (${systemStatus?.platform === 'vercel' ? 'vercel' : 'cloud'} + neon)`
                 : 'local-docker-compose'}
             </span>
             {' '}• Self-Healing Engine:{' '}

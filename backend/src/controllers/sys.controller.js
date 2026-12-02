@@ -2,7 +2,7 @@ const jwt = require('jsonwebtoken');
 const { pool } = require('../db');
 const { isK8sAvailable, getDeployment } = require('../services/k8sClient.service');
 const { queryPrometheus } = require('../services/evidenceCollector.service');
-const { getDeploymentEnvironment, isCloudDeployment, getJwtSecret } = require('../config/security');
+const { getDeploymentEnvironment, getCloudPlatform, isCloudDeployment, getJwtSecret } = require('../config/security');
 
 function isRequestAuthenticated(req) {
   const authHeader = req.headers?.authorization;
@@ -64,6 +64,7 @@ const getSystemStatus = async (req, res, next) => {
 
     const k8sAvailable = isK8sAvailable();
     const envType = getDeploymentEnvironment();
+    const platform = getCloudPlatform();
     const namespace = process.env.KUBERNETES_NAMESPACE || 'healops';
 
     // 1. Database check & latency
@@ -143,6 +144,7 @@ const getSystemStatus = async (req, res, next) => {
 
     res.json({
       environment: envType,
+      platform: platform,
       version: '1.0.0',
       timestamp: new Date().toISOString(),
       services: {

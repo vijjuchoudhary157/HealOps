@@ -8,6 +8,7 @@ export default function Header() {
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
   const [envType, setEnvType] = useState('docker-compose');
+  const [platform, setPlatform] = useState('docker-compose');
 
   useEffect(() => {
     let mounted = true;
@@ -15,6 +16,7 @@ export default function Header() {
       .then((data) => {
         if (mounted && data?.environment) {
           setEnvType(data.environment);
+          if (data.platform) setPlatform(data.platform);
         }
       })
       .catch(() => {});
@@ -25,7 +27,10 @@ export default function Header() {
     envType === 'kubernetes'
       ? { cluster: 'healops-cluster / healops', badge: 'K8S CLUSTER' }
       : envType === 'cloud'
-      ? { cluster: 'render-cloud / neon-postgres', badge: 'CLOUD HOSTED' }
+      ? {
+          cluster: platform === 'vercel' ? 'vercel-cloud / neon-postgres' : 'cloud-hosted / neon-postgres',
+          badge: 'CLOUD HOSTED',
+        }
       : { cluster: 'local-compose / docker-desktop', badge: 'LOCAL COMPOSE' };
 
   const handleLogout = () => {

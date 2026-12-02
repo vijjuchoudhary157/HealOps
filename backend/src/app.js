@@ -4,7 +4,13 @@ const cors = require('cors');
 const { metricsMiddleware } = require('./middleware/metrics.middleware');
 const logger = require('./middleware/logger.middleware');
 const errorHandler = require('./middleware/error.middleware');
-const { isCloudDeployment, parseAllowedOrigins } = require('./config/security');
+const {
+  isCloudDeployment,
+  isServerlessRuntime,
+  parseAllowedOrigins,
+  validateSecurityConfig,
+} = require('./config/security');
+const { ensureInitialized } = require('./db/init');
 
 const sysRoutes = require('./routes/sys.routes');
 const authRoutes = require('./routes/auth.routes');
@@ -52,6 +58,20 @@ app.use(cors(buildCorsOptions()));
 app.use(express.json());
 app.use(logger);
 app.use(metricsMiddleware);
+
+// Serverless cold-start bootstrap (validates security & ensures schema once per instance)
+app.use(async (req, res, next) => {
+  if (!isServerlessRuntime() || req.method === 'OPTIONS' || req.path === '/health') {
+    return next();
+  }
+  try {
+    validateSecurityConfig();
+    await ensureInitialized();
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+});
 
 // Routes
 app.use('/', sysRoutes);

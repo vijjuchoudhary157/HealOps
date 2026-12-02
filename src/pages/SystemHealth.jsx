@@ -66,6 +66,7 @@ export default function SystemHealth() {
 
   const isK8s = status?.environment === 'kubernetes';
   const isCloud = status?.environment === 'cloud';
+  const cloudProvider = status?.platform === 'vercel' ? 'Vercel Functions' : status?.platform === 'render' ? 'Render' : 'Cloud';
   const backendMem = status?.services?.backend?.memory;
   const dbPool = status?.services?.database?.pool;
 
@@ -90,7 +91,7 @@ export default function SystemHealth() {
           </span>
           <div className="flex items-center gap-2 flex-wrap">
             <span className={`font-label-code-sm text-label-code-sm font-bold uppercase tracking-wider ${isK8s ? 'text-tertiary' : 'text-secondary'}`}>
-              {isK8s ? 'Kubernetes In-Cluster Mode' : isCloud ? 'Standalone Cloud Mode (Render + Neon)' : 'Standalone Docker Compose Mode'}
+              {isK8s ? 'Kubernetes In-Cluster Mode' : isCloud ? `Standalone Cloud Mode (${cloudProvider} + Neon)` : 'Standalone Docker Compose Mode'}
             </span>
             <span className="font-body-sm text-body-sm text-on-surface-variant">
               {isK8s
@@ -127,7 +128,7 @@ export default function SystemHealth() {
             <span className="font-label-code-sm text-label-code-sm text-outline">/</span>
             <span className="font-label-code-sm text-label-code-sm text-on-surface-variant flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-tertiary"></span>
-              {isK8s ? 'healops-cluster (healops namespace)' : isCloud ? 'Render Cloud (Neon PostgreSQL)' : 'Docker Compose (healops-network)'}
+              {isK8s ? 'healops-cluster (healops namespace)' : isCloud ? `${cloudProvider} (Neon PostgreSQL)` : 'Docker Compose (healops-network)'}
             </span>
             <span className="font-label-code-sm text-label-code-sm text-outline">|</span>
             <span className="font-label-code-sm text-label-code-sm text-on-surface-variant font-mono">{liveClock}</span>
@@ -329,7 +330,7 @@ export default function SystemHealth() {
                 <div>
                   <div className="font-label-code-md text-label-code-md text-on-surface font-semibold">Backend API Gateway</div>
                   <span className="font-label-code-sm text-label-code-sm text-outline">
-                    {isCloud ? `Render Web Service (${status?.services?.backend?.node_version || 'Node 20'})` : 'Express (Port 5000)'}
+                    {isCloud ? `${cloudProvider} (${status?.services?.backend?.node_version || 'Node LTS'})` : 'Express (Port 5000)'}
                   </span>
                 </div>
               </div>
@@ -412,7 +413,7 @@ export default function SystemHealth() {
               </span>
             </div>
             <p className="font-body-sm text-body-sm text-on-surface-variant leading-relaxed">
-              This instance is deployed on managed cloud services (Vercel Frontend, Render Backend, Neon PostgreSQL). Live cluster node metrics (cAdvisor/Prometheus) and Kubernetes RBAC rollout remediation (<code className="text-secondary font-mono">restart_deployment</code>) require in-cluster deployment on Kubernetes and are intentionally disabled here.
+              This instance is deployed on managed cloud services (Vercel Frontend, {cloudProvider} Backend, Neon PostgreSQL). Live cluster node metrics (cAdvisor/Prometheus) and Kubernetes RBAC rollout remediation (<code className="text-secondary font-mono">restart_deployment</code>) require in-cluster deployment on Kubernetes and are intentionally disabled here.
             </p>
           </div>
         ) : (

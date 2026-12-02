@@ -100,13 +100,67 @@ const createTables = async () => {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_remediations_active ON incident_remediations(target_deployment, namespace) WHERE status IN ('pending', 'executing');
   `;
 
+  const client = await pool.connect();
   try {
-    await pool.query(queryText);
+    await client.query('BEGIN');
+    // Transaction-level advisory lock prevents concurrent cold-start DDL races (compatible with PgBouncer)
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('healops_schema_init'))");
+    await client.query(queryText);
+    await client.query('COMMIT');
     console.log('Database tables created successfully');
   } catch (err) {
-    console.error('Error creating tables:', err);
-    process.exit(1);
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Error creating tables:', err.message);
+    throw err;
+  } finally {
+    client.release();
   }
+};
+
+const REQUIRED_TABLES = [
+  'users',
+  'tasks',
+  'incidents',
+  'incident_events',
+  'incident_analyses',
+  'incident_remediations',
+];
+
+let schemaReady = false;
+let initInFlight = null;
+
+/**
+ * Idempotent once-per-instance schema check & initialization for serverless cold starts.
+ * Verifies all required tables exist before caching schemaReady; avoids running DDL on warm requests.
+ */
+const ensureInitialized = async () => {
+  if (schemaReady) return;
+  if (!initInFlight) {
+    initInFlight = (async () => {
+      const checkRes = await pool.query(
+        `SELECT table_name
+         FROM information_schema.tables
+         WHERE table_schema = 'public'
+           AND table_name = ANY($1::text[])`,
+        [REQUIRED_TABLES]
+      );
+      const existing = new Set(checkRes.rows.map(r => r.table_name));
+      const allTablesPresent = REQUIRED_TABLES.every(t => existing.has(t));
+      if (!allTablesPresent) {
+        await createTables();
+      }
+      schemaReady = true;
+    })().catch((err) => {
+      initInFlight = null;
+      throw err;
+    });
+  }
+  await initInFlight;
+};
+
+const resetInitState = () => {
+  schemaReady = false;
+  initInFlight = null;
 };
 
 const dropTables = async () => {
@@ -131,10 +185,14 @@ const dropTables = async () => {
 if (require.main === module) {
   const action = process.argv[2];
   if (action === 'drop') {
-    dropTables().then(() => process.exit(0));
+    dropTables()
+      .then(() => process.exit(0))
+      .catch(() => process.exit(1));
   } else {
-    createTables().then(() => process.exit(0));
+    createTables()
+      .then(() => process.exit(0))
+      .catch(() => process.exit(1));
   }
 }
 
-module.exports = { createTables, dropTables };
+module.exports = { createTables, dropTables, ensureInitialized, resetInitState, REQUIRED_TABLES };

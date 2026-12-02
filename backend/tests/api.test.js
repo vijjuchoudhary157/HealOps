@@ -962,5 +962,40 @@ describe('Incident Management & Alertmanager Webhook Flow', () => {
       expect(statusRes.body.kubernetes.available).toBe(false);
       expect(statusRes.body.services.prometheus.available).toBe(false);
     });
+
+    it('handles concurrent serverless cold-start requests via Vercel entry point cleanly', async () => {
+      const { resetInitState } = require('../src/db/init');
+      const vercelApp = require('../index');
+
+      process.env.VERCEL = '1';
+      process.env.VERCEL_ENV = 'production';
+      process.env.NODE_ENV = 'production';
+      process.env.JWT_SECRET = 'vercel_serverless_jwt_secret_123456';
+      process.env.REGISTRATION_INVITE_CODE = 'vercel-invite-code-2026-secure';
+      resetInitState();
+
+      // Health remains fast & public even in Vercel serverless mode
+      const healthRes = await request(vercelApp).get('/health');
+      expect(healthRes.statusCode).toEqual(200);
+      expect(healthRes.body.status).toBe('healthy');
+
+      // Concurrent cold-start requests share initialization cleanly
+      const [r1, r2] = await Promise.all([
+        request(vercelApp).get('/ready'),
+        request(vercelApp).get('/api/auth/config'),
+      ]);
+      expect(r1.statusCode).toEqual(200);
+      expect(r1.body.status).toBe('ready');
+      expect(r2.statusCode).toEqual(200);
+      expect(r2.body.invite_required).toBe(true);
+
+      // Simulate partially initialized schema (missing tasks table) and verify ensureInitialized heals it
+      await pool.query('DROP TABLE IF EXISTS tasks');
+      resetInitState();
+      const readyAfterPartial = await request(vercelApp).get('/ready');
+      expect(readyAfterPartial.statusCode).toEqual(200);
+      const tblCheck = await pool.query(`SELECT to_regclass('public.tasks') AS tasks_tbl`);
+      expect(tblCheck.rows[0].tasks_tbl).toBe('tasks');
+    });
   });
 });

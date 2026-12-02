@@ -445,7 +445,7 @@ To access cluster services locally:
 | :--- | :--- | :--- |
 | `VITE_API_BASE_URL` | *(Optional)* Backend base URL for split frontend/backend hosting (Vercel -> Render) | Empty (`''`, uses relative `/api` proxy) |
 
-For step-by-step free cloud deployment instructions (**Vercel + Render + Neon**), see [docs/CLOUD_DEPLOYMENT.md](docs/CLOUD_DEPLOYMENT.md).
+For step-by-step zero-cost cloud deployment instructions (**Vercel Frontend + Vercel Backend + Neon PostgreSQL**, plus Render alternative), see [docs/CLOUD_DEPLOYMENT.md](docs/CLOUD_DEPLOYMENT.md).
 
 ---
 

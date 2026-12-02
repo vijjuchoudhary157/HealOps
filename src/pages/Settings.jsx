@@ -109,7 +109,7 @@ export default function Settings() {
                 {status?.environment === 'kubernetes'
                   ? 'Kubernetes (Minikube / Docker Desktop)'
                   : status?.environment === 'cloud'
-                  ? 'Standalone Cloud (Render + Vercel + Neon)'
+                  ? `Standalone Cloud (Vercel + ${status?.platform === 'vercel' ? 'Vercel Functions' : 'Cloud'} + Neon)`
                   : 'Standalone Docker Compose'}
               </span>
             </div>
