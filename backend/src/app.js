@@ -4,6 +4,7 @@ const cors = require('cors');
 const { metricsMiddleware } = require('./middleware/metrics.middleware');
 const logger = require('./middleware/logger.middleware');
 const errorHandler = require('./middleware/error.middleware');
+const { isCloudDeployment, parseAllowedOrigins } = require('./config/security');
 
 const sysRoutes = require('./routes/sys.routes');
 const authRoutes = require('./routes/auth.routes');
@@ -14,8 +15,40 @@ const remediationRoutes = require('./routes/remediation.routes');
 
 const app = express();
 
+function buildCorsOptions(env = process.env) {
+  const allowedOrigins = parseAllowedOrigins(env);
+  const isCloud = isCloudDeployment(env);
+
+  // Preserve open local development/Compose/Kubernetes behavior when CORS_ORIGIN is unset locally
+  if (allowedOrigins.length === 0 && !isCloud) {
+    return {};
+  }
+
+  return {
+    origin: (requestOrigin, callback) => {
+      // Allow server-to-server requests without an Origin header (Alertmanager webhooks, health probes, curl)
+      if (!requestOrigin) {
+        return callback(null, true);
+      }
+
+      const normalizedOrigin = requestOrigin.trim().replace(/\/+$/, '');
+      if (allowedOrigins.includes(normalizedOrigin)) {
+        return callback(null, true);
+      }
+
+      const err = new Error('Not allowed by CORS policy');
+      err.statusCode = 403;
+      return callback(err);
+    },
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    credentials: true,
+    optionsSuccessStatus: 204,
+  };
+}
+
 // Global Middleware
-app.use(cors());
+app.use(cors(buildCorsOptions()));
 app.use(express.json());
 app.use(logger);
 app.use(metricsMiddleware);
@@ -36,5 +69,7 @@ app.use((req, res, next) => {
 
 // Error Handler
 app.use(errorHandler);
+
+app.buildCorsOptions = buildCorsOptions;
 
 module.exports = app;

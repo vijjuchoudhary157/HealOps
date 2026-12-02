@@ -9,11 +9,34 @@ if (!connectionString) {
   process.exit(1);
 }
 
-const pool = new Pool({
-  connectionString,
+/**
+ * Build PostgreSQL Pool options while respecting SSL parameters in the connection string
+ * and keeping non-SSL local Docker/Kubernetes connections backward-compatible.
+ */
+function buildPoolConfig(connStr, env = process.env) {
+  const config = {
+    connectionString: connStr,
+  };
+
+  const dbSsl = (env.DATABASE_SSL || '').trim().toLowerCase();
+  if (dbSsl === 'true') {
+    config.ssl = true;
+  } else if (dbSsl === 'false') {
+    config.ssl = false;
+  }
+
+  return config;
+}
+
+const pool = new Pool(buildPoolConfig(connectionString));
+
+// Prevent unhandled idle client errors (e.g. Neon scale-to-zero disconnects) from crashing the process
+pool.on('error', (err) => {
+  console.error('[DB Pool] Unexpected error on idle PostgreSQL client:', err.message);
 });
 
 module.exports = {
   query: (text, params) => pool.query(text, params),
-  pool
+  pool,
+  buildPoolConfig,
 };

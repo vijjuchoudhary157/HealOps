@@ -192,7 +192,7 @@ function generateRuleBasedAnalysis(incident, evidenceContext) {
     timeline_evidence: [],
     metrics_status: promReachable
       ? 'Prometheus query API reachable'
-      : 'Prometheus telemetry unavailable (query endpoint unreachable in local environment)'
+      : 'Prometheus telemetry unavailable (query endpoint unreachable in standalone environment)'
   };
   let recommended_actions = [];
   let confidence = 'high (92%)';

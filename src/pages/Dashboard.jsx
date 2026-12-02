@@ -182,10 +182,18 @@ export default function Dashboard() {
           <p className="font-body-sm text-body-sm text-on-surface-variant">
             Environment:{' '}
             <span className="font-label-code-sm text-label-code-sm text-secondary font-semibold">
-              {systemStatus?.environment === 'kubernetes' ? 'kubernetes-cluster' : 'local-docker-compose'}
+              {systemStatus?.environment === 'kubernetes'
+                ? 'kubernetes-cluster'
+                : systemStatus?.environment === 'cloud'
+                ? 'cloud-hosted (render + neon)'
+                : 'local-docker-compose'}
             </span>
-            {' '}â€¢ Self-Healing Engine:{' '}
-            <span className="font-label-code-sm text-label-code-sm text-tertiary font-semibold">ARMED (restart_deployment)</span>
+            {' '}• Self-Healing Engine:{' '}
+            <span className={`font-label-code-sm text-label-code-sm font-semibold ${
+              systemStatus?.kubernetes?.available ? 'text-tertiary' : 'text-outline'
+            }`}>
+              {systemStatus?.kubernetes?.available ? 'ARMED (restart_deployment)' : 'IN-CLUSTER ONLY (K8s Unavailable)'}
+            </span>
           </p>
         </div>
 

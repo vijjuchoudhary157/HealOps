@@ -44,15 +44,12 @@ export default function SystemHealth() {
   const triggerDiagnosticProbe = async () => {
     try {
       setProbeRunning(true);
-      const start = Date.now();
-      const res = await fetch('/ready');
-      const latency = Date.now() - start;
-      const data = await res.json();
+      const probe = await systemAPI.probeReady();
       setProbeResult({
-        ok: res.ok,
-        latency,
-        database: data.database || 'unknown',
-        status: data.status || 'unknown'
+        ok: probe.ok,
+        latency: probe.latency,
+        database: probe.data?.database || 'unknown',
+        status: probe.data?.status || 'unknown'
       });
       // Refresh status as well
       await loadStatus();
@@ -68,6 +65,7 @@ export default function SystemHealth() {
   };
 
   const isK8s = status?.environment === 'kubernetes';
+  const isCloud = status?.environment === 'cloud';
   const backendMem = status?.services?.backend?.memory;
   const dbPool = status?.services?.database?.pool;
 
@@ -92,11 +90,13 @@ export default function SystemHealth() {
           </span>
           <div className="flex items-center gap-2 flex-wrap">
             <span className={`font-label-code-sm text-label-code-sm font-bold uppercase tracking-wider ${isK8s ? 'text-tertiary' : 'text-secondary'}`}>
-              {isK8s ? 'Kubernetes In-Cluster Mode' : 'Standalone Docker Compose Mode'}
+              {isK8s ? 'Kubernetes In-Cluster Mode' : isCloud ? 'Standalone Cloud Mode (Render + Neon)' : 'Standalone Docker Compose Mode'}
             </span>
             <span className="font-body-sm text-body-sm text-on-surface-variant">
               {isK8s
                 ? 'Monitoring active namespace "healops". Live cluster deployment and Prometheus telemetry.'
+                : isCloud
+                ? 'Cloud deployment active. Backend API and Neon PostgreSQL are connected; in-cluster Kubernetes and Prometheus telemetry are unavailable.'
                 : 'Local environment active. Kubernetes cluster workloads and node telemetry are inactive in Compose.'}
             </span>
           </div>
@@ -127,7 +127,7 @@ export default function SystemHealth() {
             <span className="font-label-code-sm text-label-code-sm text-outline">/</span>
             <span className="font-label-code-sm text-label-code-sm text-on-surface-variant flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-tertiary"></span>
-              {isK8s ? 'healops-cluster (healops namespace)' : 'Docker Compose (healops-network)'}
+              {isK8s ? 'healops-cluster (healops namespace)' : isCloud ? 'Render Cloud (Neon PostgreSQL)' : 'Docker Compose (healops-network)'}
             </span>
             <span className="font-label-code-sm text-label-code-sm text-outline">|</span>
             <span className="font-label-code-sm text-label-code-sm text-on-surface-variant font-mono">{liveClock}</span>
@@ -266,18 +266,22 @@ export default function SystemHealth() {
         <div className="bg-surface-container-low rounded-xl p-space-md flex flex-col justify-between shadow-sm">
           <div className="flex items-center justify-between">
             <span className="font-label-code-sm text-label-code-sm text-on-surface-variant uppercase">Self-Healing Engine</span>
-            <span className="font-label-code-sm text-label-code-sm px-1.5 py-0.5 rounded bg-secondary-container/30 text-secondary font-bold">
-              ARMED
+            <span className={`font-label-code-sm text-label-code-sm px-1.5 py-0.5 rounded font-bold ${
+              status?.kubernetes?.available ? 'bg-secondary-container/30 text-secondary' : 'bg-surface-container text-outline'
+            }`}>
+              {status?.kubernetes?.available ? 'ARMED' : 'UNAVAILABLE'}
             </span>
           </div>
           <div className="mt-space-sm">
             <div className="flex items-baseline gap-2">
-              <span className="font-headline-lg text-headline-lg font-bold text-secondary">
-                Guarded
+              <span className={`font-headline-lg text-headline-lg font-bold ${
+                status?.kubernetes?.available ? 'text-secondary' : 'text-outline'
+              }`}>
+                {status?.kubernetes?.available ? 'Guarded' : 'In-Cluster Only'}
               </span>
             </div>
             <p className="font-body-sm text-[11px] text-on-surface-variant mt-1">
-              Human approval required
+              {status?.kubernetes?.available ? 'Human approval required' : 'No Kubernetes API access'}
             </p>
           </div>
         </div>
@@ -292,7 +296,7 @@ export default function SystemHealth() {
           </div>
           <span className="font-label-code-sm text-label-code-sm text-tertiary bg-tertiary-container/20 px-2 py-1 rounded font-medium flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
-            3 of 3 Local Services Online
+            {isCloud ? '3 of 3 Cloud Services Online' : '3 of 3 Local Services Online'}
           </span>
         </div>
 
@@ -304,7 +308,9 @@ export default function SystemHealth() {
                 <span className="w-2.5 h-2.5 rounded-full bg-tertiary"></span>
                 <div>
                   <div className="font-label-code-md text-label-code-md text-on-surface font-semibold">Frontend UI</div>
-                  <span className="font-label-code-sm text-label-code-sm text-outline">Nginx 1.25 (Port 8080)</span>
+                  <span className="font-label-code-sm text-label-code-sm text-outline">
+                    {isCloud ? 'Vercel Static Edge CDN' : 'Nginx 1.25 (Port 8080)'}
+                  </span>
                 </div>
               </div>
               <span className="px-2 py-0.5 rounded font-label-code-sm text-label-code-sm bg-tertiary-container/30 text-tertiary font-semibold">Healthy</span>
@@ -322,7 +328,9 @@ export default function SystemHealth() {
                 <span className="w-2.5 h-2.5 rounded-full bg-tertiary"></span>
                 <div>
                   <div className="font-label-code-md text-label-code-md text-on-surface font-semibold">Backend API Gateway</div>
-                  <span className="font-label-code-sm text-label-code-sm text-outline">Express 4.18 (Port 5000)</span>
+                  <span className="font-label-code-sm text-label-code-sm text-outline">
+                    {isCloud ? `Render Web Service (${status?.services?.backend?.node_version || 'Node 20'})` : 'Express (Port 5000)'}
+                  </span>
                 </div>
               </div>
               <span className="px-2 py-0.5 rounded font-label-code-sm text-label-code-sm bg-tertiary-container/30 text-tertiary font-semibold">Healthy</span>
@@ -337,33 +345,45 @@ export default function SystemHealth() {
           <div className="bg-surface-container-low p-space-md rounded-xl flex flex-col justify-between gap-space-sm">
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-tertiary"></span>
+                <span className={`w-2.5 h-2.5 rounded-full ${status?.services?.database?.status === 'connected' ? 'bg-tertiary' : 'bg-error'}`}></span>
                 <div>
-                  <div className="font-label-code-md text-label-code-md text-on-surface font-semibold">Database (PostgreSQL 15)</div>
-                  <span className="font-label-code-sm text-label-code-sm text-outline">Relational Store (Port 5432)</span>
+                  <div className="font-label-code-md text-label-code-md text-on-surface font-semibold">
+                    {isCloud ? 'Database (Neon PostgreSQL)' : 'Database (PostgreSQL 15)'}
+                  </div>
+                  <span className="font-label-code-sm text-label-code-sm text-outline">
+                    {isCloud ? 'Managed Cloud TLS (Singapore)' : 'Relational Store (Port 5432)'}
+                  </span>
                 </div>
               </div>
-              <span className="px-2 py-0.5 rounded font-label-code-sm text-label-code-sm bg-tertiary-container/30 text-tertiary font-semibold">Connected</span>
+              <span className={`px-2 py-0.5 rounded font-label-code-sm text-label-code-sm font-semibold ${
+                status?.services?.database?.status === 'connected' ? 'bg-tertiary-container/30 text-tertiary' : 'bg-error-container/30 text-error'
+              }`}>
+                {status?.services?.database?.status === 'connected' ? 'Connected' : 'Disconnected'}
+              </span>
             </div>
             <div className="grid grid-cols-2 gap-2 font-label-code-sm text-label-code-sm text-on-surface-variant pt-2 border-t border-surface-container">
               <div>Pool: <span className="text-on-surface font-medium">{dbPool?.total || 1} conn</span></div>
-              <div>Ping: <span className="text-tertiary font-medium">{status?.services?.database?.latency_ms || 2}ms</span></div>
+              <div>Ping: <span className="text-tertiary font-medium">{status?.services?.database?.latency_ms ?? '—'}ms</span></div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Workload Status Section (Docker Compose vs Kubernetes) */}
+      {/* Workload Status Section (Docker Compose vs Kubernetes vs Cloud) */}
       <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-xl flex flex-col gap-space-md">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-space-sm">
             <span className="material-symbols-outlined text-primary text-[20px]">view_list</span>
             <h2 className="font-headline-md text-headline-md text-on-surface font-semibold">
-              {isK8s ? 'Kubernetes Workload & Deployment Telemetry' : 'Local Service Topology (HTTP & TCP Probes)'}
+              {isK8s
+                ? 'Kubernetes Workload & Deployment Telemetry'
+                : isCloud
+                ? 'Cloud Deployment Infrastructure Status'
+                : 'Local Service Topology (HTTP & TCP Probes)'}
             </h2>
           </div>
           <span className="font-label-code-sm text-label-code-sm text-outline">
-            {isK8s ? 'healops-backend Deployment' : 'Probed via Application Endpoints'}
+            {isK8s ? 'healops-backend Deployment' : isCloud ? 'Standalone Cloud Topology' : 'Probed via Application Endpoints'}
           </span>
         </div>
 
@@ -379,6 +399,20 @@ export default function SystemHealth() {
             </div>
             <p className="font-body-sm text-body-sm text-on-surface-variant">
               In-cluster ServiceAccount <code className="text-secondary font-mono">healops-remediation-sa</code> is authorized to inspect and restart this deployment.
+            </p>
+          </div>
+        ) : isCloud ? (
+          <div className="p-4 rounded bg-surface-container-low flex flex-col gap-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <span className="font-label-code-md text-label-code-md font-bold text-on-surface">
+                Kubernetes &amp; Prometheus Telemetry
+              </span>
+              <span className="px-2 py-0.5 rounded bg-surface-container text-outline font-label-code-sm text-label-code-sm font-bold">
+                Unavailable in Standalone Cloud Mode
+              </span>
+            </div>
+            <p className="font-body-sm text-body-sm text-on-surface-variant leading-relaxed">
+              This instance is deployed on managed cloud services (Vercel Frontend, Render Backend, Neon PostgreSQL). Live cluster node metrics (cAdvisor/Prometheus) and Kubernetes RBAC rollout remediation (<code className="text-secondary font-mono">restart_deployment</code>) require in-cluster deployment on Kubernetes and are intentionally disabled here.
             </p>
           </div>
         ) : (

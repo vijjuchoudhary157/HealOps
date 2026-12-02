@@ -430,11 +430,22 @@ To access cluster services locally:
 | :--- | :--- | :--- |
 | `PORT` | HTTP server port | `5000` |
 | `DATABASE_URL` | PostgreSQL connection URL | `postgres://healops:<YOUR_STRONG_DATABASE_PASSWORD>@postgres:5432/healops` |
-| `JWT_SECRET` | Secret key for signing operator JWTs | *Required in production* |
+| `DATABASE_SSL` | *(Optional)* Explicit TLS toggle (`true`/`false`) if omitted from URL | Unset (uses URL `sslmode`) |
+| `JWT_SECRET` | Secret key for signing operator JWTs | *Required in production / cloud* |
+| `REGISTRATION_INVITE_CODE` | Backend invite code gating public `/api/auth/register` in cloud mode | *Required in cloud (`DEPLOYMENT_ENV=cloud`)* |
+| `CORS_ORIGIN` | *(Optional)* Comma-separated allowed browser origins (e.g. Vercel URL) | Open locally; restricted in cloud |
+| `DEPLOYMENT_ENV` | *(Optional)* Explicit environment (`cloud`, `docker-compose`, `kubernetes`) | Auto-detected |
 | `ALERTMANAGER_WEBHOOK_TOKEN` | Bearer token for Alertmanager webhook authentication | *Required in production* |
 | `PROMETHEUS_URL` | Internal URL for querying Prometheus API | `http://healops-prometheus.healops.svc.cluster.local:9090` |
 | `GEMINI_API_KEY` | *(Optional)* Google Gemini API key for GenAI RCA | `null` (uses heuristic fallback) |
 | `OPENAI_API_KEY` | *(Optional)* OpenAI API key for GenAI RCA | `null` (uses heuristic fallback) |
+
+### Frontend (`.env` / Vercel)
+| Variable | Description | Default |
+| :--- | :--- | :--- |
+| `VITE_API_BASE_URL` | *(Optional)* Backend base URL for split frontend/backend hosting (Vercel -> Render) | Empty (`''`, uses relative `/api` proxy) |
+
+For step-by-step free cloud deployment instructions (**Vercel + Render + Neon**), see [docs/CLOUD_DEPLOYMENT.md](docs/CLOUD_DEPLOYMENT.md).
 
 ---
 

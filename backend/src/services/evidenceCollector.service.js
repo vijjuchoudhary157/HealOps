@@ -1,11 +1,19 @@
 const http = require('http');
 const https = require('https');
 const { pool } = require('../db');
+const { isCloudDeployment } = require('../config/security');
 
 /**
  * Execute an HTTP query against the Prometheus instant query API
  */
 async function queryPrometheus(query, time = null, timeoutMs = 3000) {
+  if (isCloudDeployment() && !process.env.PROMETHEUS_URL) {
+    return {
+      available: false,
+      result: [],
+      error: 'Prometheus is not configured in standalone cloud deployment'
+    };
+  }
   const prometheusBase = process.env.PROMETHEUS_URL || 'http://healops-prometheus.healops.svc.cluster.local:9090';
   const urlObj = new URL('/api/v1/query', prometheusBase);
   urlObj.searchParams.set('query', query);

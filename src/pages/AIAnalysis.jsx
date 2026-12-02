@@ -163,9 +163,11 @@ export default function AIAnalysis() {
       });
       const st = res.remediation?.status;
       const isSucceeded = st === 'succeeded';
+      const isFailed = st === 'failed';
+      const detailErr = res.remediation?.error_message || res.remediation?.error_details;
       setRemediationMsg({
-        type: isSucceeded ? 'success' : 'warning',
-        text: res.message || `Remediation completed with status: ${st}`,
+        type: isSucceeded ? 'success' : isFailed ? 'error' : 'warning',
+        text: isFailed && detailErr ? `${res.message || 'Remediation failed'}: ${detailErr}` : (res.message || `Remediation completed with status: ${st}`),
         remediation: res.remediation,
       });
       await fetchRemediationsForIncident(selectedIncidentId);
@@ -546,7 +548,7 @@ export default function AIAnalysis() {
                     ))
                   ) : (
                     <div className="text-outline p-2 italic">
-                      No live metric corroborations available (Prometheus query API unreachable in local environment).
+                      No live metric corroborations available (Prometheus query API unreachable in this environment).
                     </div>
                   )}
 

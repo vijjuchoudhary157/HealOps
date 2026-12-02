@@ -1,11 +1,32 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
+import { systemAPI } from '../../services/api';
 
 export default function Header() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
+  const [envType, setEnvType] = useState('docker-compose');
+
+  useEffect(() => {
+    let mounted = true;
+    systemAPI.getStatus()
+      .then((data) => {
+        if (mounted && data?.environment) {
+          setEnvType(data.environment);
+        }
+      })
+      .catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+
+  const envDisplay =
+    envType === 'kubernetes'
+      ? { cluster: 'healops-cluster / healops', badge: 'K8S CLUSTER' }
+      : envType === 'cloud'
+      ? { cluster: 'render-cloud / neon-postgres', badge: 'CLOUD HOSTED' }
+      : { cluster: 'local-compose / docker-desktop', badge: 'LOCAL COMPOSE' };
 
   const handleLogout = () => {
     logout();
@@ -35,9 +56,9 @@ export default function Header() {
           title="Open Environment Settings"
         >
           <span className="material-symbols-outlined text-[16px] text-secondary flex-shrink-0">hub</span>
-          <span className="font-label-code-md text-label-code-md text-on-surface truncate">local-compose / docker-desktop</span>
+          <span className="font-label-code-md text-label-code-md text-on-surface truncate">{envDisplay.cluster}</span>
         </div>
-        <span className="hidden sm:inline-block px-space-xs py-0.5 rounded font-label-code-sm text-label-code-sm bg-secondary-container/30 text-secondary flex-shrink-0 font-semibold tracking-wide">LOCAL COMPOSE</span>
+        <span className="hidden sm:inline-block px-space-xs py-0.5 rounded font-label-code-sm text-label-code-sm bg-secondary-container/30 text-secondary flex-shrink-0 font-semibold tracking-wide">{envDisplay.badge}</span>
         <div className="hidden xl:inline-flex items-center gap-1.5 px-space-sm py-0.5 rounded font-label-code-sm text-label-code-sm bg-surface-container border border-outline-variant/40 text-on-surface-variant flex-shrink-0">
           <span className="w-1.5 h-1.5 rounded-full bg-secondary"></span>
           <span>Live Backend Connected</span>

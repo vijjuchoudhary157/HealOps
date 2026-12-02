@@ -1,18 +1,34 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { authAPI } from '../services/api';
 
 export default function Login() {
   const [isLogin, setIsLogin] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
+  const [inviteRequired, setInviteRequired] = useState(false);
+  const [showInviteCode, setShowInviteCode] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
-  
+
   const { login, register } = useAuth();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    let mounted = true;
+    authAPI.getConfig()
+      .then((cfg) => {
+        if (mounted && typeof cfg?.invite_required === 'boolean') {
+          setInviteRequired(cfg.invite_required);
+        }
+      })
+      .catch(() => {});
+    return () => { mounted = false; };
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -23,11 +39,15 @@ export default function Login() {
       if (isLogin) {
         await login(email, password);
       } else {
-        await register(name || email.split('@')[0], email, password);
+        await register(name || email.split('@')[0], email, password, inviteCode);
       }
       navigate('/dashboard');
     } catch (err) {
-      setError(err.message || 'Authentication failed');
+      const msg = err.message || 'Authentication failed';
+      if (!isLogin && /invite code/i.test(msg)) {
+        setInviteRequired(true);
+      }
+      setError(msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -105,7 +125,7 @@ export default function Login() {
             {error && (
               <div className="bg-error-container text-error px-4 py-2 rounded-lg font-body-sm flex justify-between items-center">
                 <span>{error}</span>
-                <button onClick={() => setError('')}><span className="material-symbols-outlined text-[16px]">close</span></button>
+                <button onClick={() => setError('')} type="button"><span className="material-symbols-outlined text-[16px]">close</span></button>
               </div>
             )}
 
@@ -176,6 +196,41 @@ export default function Login() {
                   </button>
                 </div>
               </div>
+
+              {!isLogin && inviteRequired && (
+                <div className="flex flex-col gap-space-xs">
+                  <div className="flex items-center justify-between">
+                    <label className="font-label-code-md text-label-code-md text-on-surface-variant" htmlFor="input-invite-code">
+                      OPERATOR INVITE CODE
+                    </label>
+                    <span className="font-label-code-sm text-label-code-sm text-tertiary">INVITE REQUIRED</span>
+                  </div>
+                  <div className="relative flex items-center">
+                    <input
+                      className="w-full h-9 bg-surface-container-lowest text-on-surface placeholder:text-outline font-label-code-md text-label-code-md px-space-md pr-10 rounded-lg outline-none focus:bg-surface-container transition-all"
+                      id="input-invite-code"
+                      placeholder="Enter cluster operator invite code"
+                      type={showInviteCode ? "text" : "password"}
+                      value={inviteCode}
+                      onChange={(e) => setInviteCode(e.target.value)}
+                      required
+                    />
+                    <button
+                      className="absolute right-space-sm text-outline hover:text-on-surface flex items-center justify-center p-1"
+                      onClick={() => setShowInviteCode(!showInviteCode)}
+                      type="button"
+                      aria-label="Toggle invite code visibility"
+                    >
+                      <span className="material-symbols-outlined text-[18px]">
+                        {showInviteCode ? 'visibility_off' : 'visibility'}
+                      </span>
+                    </button>
+                  </div>
+                  <p className="font-body-sm text-[11px] text-on-surface-variant">
+                    Invited operators join the shared HealOps incident-management workspace.
+                  </p>
+                </div>
+              )}
 
               <button
                 className="w-full h-10 mt-space-xs rounded-lg bg-primary hover:bg-primary-container text-on-primary font-headline-md text-headline-md flex items-center justify-center gap-space-sm transition-all duration-200 shadow-lg shadow-primary/20 active:scale-[0.99] group disabled:opacity-70"

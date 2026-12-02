@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
-import { incidentsAPI } from '../../services/api';
+import { incidentsAPI, systemAPI } from '../../services/api';
 
 export default function Sidebar() {
   const [healthStatus, setHealthStatus] = useState({ backend: 'checking', db: 'checking' });
@@ -11,15 +11,14 @@ export default function Sidebar() {
     let isMounted = true;
 
     const fetchHealthAndStats = async () => {
-      // 1. Check /ready
+      // 1. Check /ready via centralized API client
       try {
-        const res = await fetch('/ready');
-        if (res.ok) {
-          const data = await res.json();
+        const probe = await systemAPI.probeReady();
+        if (probe.ok) {
           if (isMounted) {
             setHealthStatus({
-              backend: data.status === 'ready' ? 'online' : 'degraded',
-              db: data.database === 'connected' ? 'connected' : 'disconnected'
+              backend: probe.data?.status === 'ready' ? 'online' : 'degraded',
+              db: probe.data?.database === 'connected' ? 'connected' : 'disconnected'
             });
           }
         } else {
@@ -39,19 +38,21 @@ export default function Sidebar() {
         // Leave previous count or null
       }
 
-      // 3. Fetch system status for environment detection
+      // 3. Fetch system status for environment detection via centralized API client
       try {
-        const res = await fetch('/api/system/status');
-        if (res.ok) {
-          const sysData = await res.json();
-          if (isMounted) {
-            setEnvironment(sysData.environment === 'kubernetes' ? 'Kubernetes Cluster' : 'Docker Compose');
-          }
+        const sysData = await systemAPI.getStatus();
+        if (isMounted) {
+          const envLabel =
+            sysData.environment === 'kubernetes'
+              ? 'Kubernetes Cluster'
+              : sysData.environment === 'cloud'
+              ? 'Cloud Hosted'
+              : 'Docker Compose';
+          setEnvironment(envLabel);
         }
       } catch {
-        // Fallback default
-        if (isMounted && environment === 'Detecting...') {
-          setEnvironment('Docker Compose');
+        if (isMounted) {
+          setEnvironment(prev => (prev === 'Detecting...' ? 'Docker Compose' : prev));
         }
       }
     };

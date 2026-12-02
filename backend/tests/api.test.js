@@ -859,4 +859,108 @@ describe('Incident Management & Alertmanager Webhook Flow', () => {
       expect(res.body.remediation.id).toEqual(remId);
     });
   });
+
+  describe('Phase 11C Registration Invite Code & Public API Security', () => {
+    const origEnv = { ...process.env };
+
+    afterEach(() => {
+      process.env = { ...origEnv };
+    });
+
+    it('GET /api/auth/config exposes invite_required boolean without leaking secrets', async () => {
+      delete process.env.DEPLOYMENT_ENV;
+      delete process.env.REGISTRATION_INVITE_CODE;
+      const localRes = await request(app).get('/api/auth/config');
+      expect(localRes.statusCode).toEqual(200);
+      expect(localRes.body).toEqual({ invite_required: false });
+
+      process.env.DEPLOYMENT_ENV = 'cloud';
+      process.env.REGISTRATION_INVITE_CODE = 'super-secure-invite-code-9876';
+      const cloudRes = await request(app).get('/api/auth/config');
+      expect(cloudRes.statusCode).toEqual(200);
+      expect(cloudRes.body).toEqual({ invite_required: true });
+      expect(JSON.stringify(cloudRes.body)).not.toContain('super-secure-invite-code-9876');
+    });
+
+    it('rejects cloud registration with missing or incorrect invite code (403)', async () => {
+      process.env.DEPLOYMENT_ENV = 'cloud';
+      process.env.JWT_SECRET = 'cloud_jwt_secret_for_tests_123456';
+      process.env.REGISTRATION_INVITE_CODE = 'valid-cloud-invite-code-2026';
+
+      const missingRes = await request(app)
+        .post('/api/auth/register')
+        .send({ email: 'missing-invite@healops.dev', password: 'Password123!' });
+      expect(missingRes.statusCode).toEqual(403);
+      expect(missingRes.body.error.message).toMatch(/invite code is required/i);
+
+      const wrongRes = await request(app)
+        .post('/api/auth/register')
+        .send({
+          email: 'wrong-invite@healops.dev',
+          password: 'Password123!',
+          inviteCode: 'wrong-code-123',
+        });
+      expect(wrongRes.statusCode).toEqual(403);
+      expect(wrongRes.body.error.message).toMatch(/Invalid registration invite code/i);
+    });
+
+    it('allows cloud registration with valid invite code and subsequent login without invite code', async () => {
+      process.env.DEPLOYMENT_ENV = 'cloud';
+      process.env.JWT_SECRET = 'cloud_jwt_secret_for_tests_123456';
+      process.env.REGISTRATION_INVITE_CODE = 'valid-cloud-invite-code-2026';
+
+      const cloudEmail = `cloud.op.${Date.now()}@healops.dev`;
+      const regRes = await request(app)
+        .post('/api/auth/register')
+        .send({
+          email: cloudEmail,
+          password: 'Password123!',
+          inviteCode: 'valid-cloud-invite-code-2026',
+        });
+      expect(regRes.statusCode).toEqual(201);
+      expect(regRes.body.user.email).toBe(cloudEmail);
+      expect(regRes.body.token).toBeDefined();
+
+      // Login must NOT require invite code
+      const loginRes = await request(app)
+        .post('/api/auth/login')
+        .send({ email: cloudEmail, password: 'Password123!' });
+      expect(loginRes.statusCode).toEqual(200);
+      expect(loginRes.body.token).toBeDefined();
+    });
+
+    it('blocks unauthenticated access to protected APIs and cloud diagnostics while keeping /health & /ready public', async () => {
+      process.env.DEPLOYMENT_ENV = 'cloud';
+      process.env.JWT_SECRET = 'cloud_jwt_secret_for_tests_123456';
+      process.env.REGISTRATION_INVITE_CODE = 'valid-cloud-invite-code-2026';
+
+      expect((await request(app).get('/health')).statusCode).toEqual(200);
+      expect((await request(app).get('/ready')).statusCode).toEqual(200);
+      expect((await request(app).get('/api/incidents')).statusCode).toEqual(401);
+      expect((await request(app).get('/api/tasks')).statusCode).toEqual(401);
+      expect((await request(app).get('/api/analysis')).statusCode).toEqual(401);
+      expect((await request(app).get('/api/remediations')).statusCode).toEqual(401);
+      expect((await request(app).get('/api/system/status')).statusCode).toEqual(401);
+      expect((await request(app).get('/metrics')).statusCode).toEqual(401);
+
+      // Authenticated cloud operator can access /api/system/status with cloud environment label
+      const cloudEmail = `cloud.status.${Date.now()}@healops.dev`;
+      const regRes = await request(app)
+        .post('/api/auth/register')
+        .send({
+          email: cloudEmail,
+          password: 'Password123!',
+          inviteCode: 'valid-cloud-invite-code-2026',
+        });
+      const opToken = regRes.body.token;
+
+      const statusRes = await request(app)
+        .get('/api/system/status')
+        .set('Authorization', `Bearer ${opToken}`);
+      expect(statusRes.statusCode).toEqual(200);
+      expect(statusRes.body.environment).toBe('cloud');
+      expect(statusRes.body.kubernetes.available).toBe(false);
+      expect(statusRes.body.services.prometheus.available).toBe(false);
+    });
+  });
 });

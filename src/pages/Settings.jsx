@@ -56,7 +56,11 @@ export default function Settings() {
             <span className={`px-2 py-0.5 rounded font-label-code-sm text-label-code-sm font-semibold uppercase tracking-wider ${
               status?.environment === 'kubernetes' ? 'bg-tertiary-container/30 text-tertiary' : 'bg-secondary-container/30 text-secondary'
             }`}>
-              {status?.environment === 'kubernetes' ? 'Kubernetes In-Cluster' : 'Docker Compose Local'}
+              {status?.environment === 'kubernetes'
+                ? 'Kubernetes In-Cluster'
+                : status?.environment === 'cloud'
+                ? 'Cloud Hosted'
+                : 'Docker Compose Local'}
             </span>
           </div>
           <p className="font-body-md text-body-md text-on-surface-variant mt-1">
@@ -102,7 +106,11 @@ export default function Settings() {
             <div className="py-2.5 flex items-center justify-between">
               <span className="text-on-surface-variant">Execution Mode</span>
               <span className="font-label-code-sm text-label-code-sm text-on-surface font-bold">
-                {status?.environment === 'kubernetes' ? 'Kubernetes (Minikube / Docker Desktop)' : 'Standalone Docker Compose'}
+                {status?.environment === 'kubernetes'
+                  ? 'Kubernetes (Minikube / Docker Desktop)'
+                  : status?.environment === 'cloud'
+                  ? 'Standalone Cloud (Render + Vercel + Neon)'
+                  : 'Standalone Docker Compose'}
               </span>
             </div>
 
@@ -190,14 +198,14 @@ export default function Settings() {
                 <div className="flex flex-col">
                   <span className="font-label-code-sm text-label-code-sm font-semibold text-on-surface">Prometheus Monitoring</span>
                   <span className="font-label-code-sm text-[11px] text-outline font-mono truncate max-w-xs">
-                    {status?.services?.prometheus?.configured_url || 'http://healops-prometheus:9090'}
+                    {status?.services?.prometheus?.configured_url || 'In-cluster Prometheus (Unavailable)'}
                   </span>
                 </div>
               </div>
               <span className={`px-2 py-0.5 rounded font-label-code-sm text-label-code-sm font-semibold ${
                 status?.services?.prometheus?.available ? 'bg-tertiary-container/30 text-tertiary' : 'bg-surface-container text-outline'
               }`}>
-                {status?.services?.prometheus?.available ? 'Connected' : 'In-Cluster Only'}
+                {status?.services?.prometheus?.available ? 'Connected' : 'Unavailable'}
               </span>
             </div>
 
@@ -208,14 +216,18 @@ export default function Settings() {
                 <div className="flex flex-col">
                   <span className="font-label-code-sm text-label-code-sm font-semibold text-on-surface">Kubernetes API RBAC</span>
                   <span className="font-label-code-sm text-[11px] text-outline">
-                    {status?.kubernetes?.available ? 'In-Cluster ServiceAccount Verified' : 'Compose Mode (Cluster Inactive)'}
+                    {status?.kubernetes?.available
+                      ? 'In-Cluster ServiceAccount Verified'
+                      : status?.environment === 'cloud'
+                      ? 'Cloud Mode (Cluster Unavailable)'
+                      : 'Compose Mode (Cluster Inactive)'}
                   </span>
                 </div>
               </div>
               <span className={`px-2 py-0.5 rounded font-label-code-sm text-label-code-sm font-semibold ${
                 status?.kubernetes?.available ? 'bg-tertiary-container/30 text-tertiary' : 'bg-surface-container text-outline'
               }`}>
-                {status?.kubernetes?.available ? 'Active (healops-remediation-sa)' : 'Standby'}
+                {status?.kubernetes?.available ? 'Active (healops-remediation-sa)' : 'Unavailable'}
               </span>
             </div>
           </div>

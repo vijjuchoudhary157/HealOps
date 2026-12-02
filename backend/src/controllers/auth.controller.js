@@ -1,11 +1,30 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { pool } = require('../db');
+const {
+  getJwtSecret,
+  isInviteCodeRequired,
+  verifyRegistrationInviteCode,
+} = require('../config/security');
+
+const getAuthConfig = (req, res) => {
+  res.json({
+    invite_required: isInviteCodeRequired(),
+  });
+};
 
 const register = async (req, res, next) => {
   try {
-    const { email, password } = req.body;
-    
+    const { email, password, inviteCode, invite_code } = req.body;
+
+    // Validate invite code when enabled (mandatory in cloud deployments)
+    const inviteCheck = verifyRegistrationInviteCode(inviteCode ?? invite_code);
+    if (!inviteCheck.valid) {
+      return res.status(inviteCheck.status).json({
+        error: { message: inviteCheck.message, status: inviteCheck.status }
+      });
+    }
+
     if (!email || !password) {
       return res.status(400).json({ error: { message: 'Email and password are required', status: 400 } });
     }
@@ -25,7 +44,7 @@ const register = async (req, res, next) => {
     );
 
     const user = result.rows[0];
-    const token = jwt.sign({ id: user.id, email: user.email }, process.env.JWT_SECRET || 'secret', { expiresIn: '1d' });
+    const token = jwt.sign({ id: user.id, email: user.email }, getJwtSecret(), { expiresIn: '1d' });
 
     res.status(201).json({ user, token });
   } catch (err) {
@@ -53,8 +72,8 @@ const login = async (req, res, next) => {
       return res.status(401).json({ error: { message: 'Invalid credentials', status: 401 } });
     }
 
-    const token = jwt.sign({ id: user.id, email: user.email }, process.env.JWT_SECRET || 'secret', { expiresIn: '1d' });
-    
+    const token = jwt.sign({ id: user.id, email: user.email }, getJwtSecret(), { expiresIn: '1d' });
+
     const userWithoutPassword = { id: user.id, email: user.email, created_at: user.created_at };
     res.json({ user: userWithoutPassword, token });
   } catch (err) {
@@ -66,7 +85,7 @@ const getMe = async (req, res, next) => {
   try {
     const result = await pool.query('SELECT id, email, created_at FROM users WHERE id = $1', [req.user.id]);
     const user = result.rows[0];
-    
+
     if (!user) {
       return res.status(404).json({ error: { message: 'User not found', status: 404 } });
     }
@@ -77,4 +96,4 @@ const getMe = async (req, res, next) => {
   }
 };
 
-module.exports = { register, login, getMe };
+module.exports = { getAuthConfig, register, login, getMe };

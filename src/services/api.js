@@ -1,4 +1,12 @@
-const API_URL = '/api';
+const rawApiBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').trim();
+export const API_BASE_URL = rawApiBaseUrl.replace(/\/+$/, '');
+
+export function buildApiUrl(path) {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return `${API_BASE_URL}${normalizedPath}`;
+}
+
+const API_URL = buildApiUrl('/api');
 
 function getAuthHeaders() {
   const token = localStorage.getItem('token');
@@ -31,54 +39,64 @@ async function fetchWithAuth(url, options = {}) {
 }
 
 export const authAPI = {
-  login: (email, password) => 
+  getConfig: () =>
+    fetchWithAuth('/auth/config', {
+      method: 'GET',
+    }),
+
+  login: (email, password) =>
     fetchWithAuth('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
-    
-  register: (name, email, password) => 
+
+  register: (name, email, password, inviteCode) =>
     fetchWithAuth('/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name, email, password }),
+      body: JSON.stringify({
+        name,
+        email,
+        password,
+        ...(inviteCode ? { inviteCode } : {}),
+      }),
     }),
-    
-  getMe: () => 
+
+  getMe: () =>
     fetchWithAuth('/auth/me', {
       method: 'GET',
     }),
 };
 
 export const tasksAPI = {
-  getAll: () => 
+  getAll: () =>
     fetchWithAuth('/tasks', {
       method: 'GET',
     }),
-    
-  getById: (id) => 
+
+  getById: (id) =>
     fetchWithAuth(`/tasks/${id}`, {
       method: 'GET',
     }),
-    
-  create: (taskData) => 
+
+  create: (taskData) =>
     fetchWithAuth('/tasks', {
       method: 'POST',
       body: JSON.stringify(taskData),
     }),
-    
-  update: (id, taskData) => 
+
+  update: (id, taskData) =>
     fetchWithAuth(`/tasks/${id}`, {
       method: 'PUT',
       body: JSON.stringify(taskData),
     }),
-    
-  updateStatus: (id, status) => 
+
+  updateStatus: (id, status) =>
     fetchWithAuth(`/tasks/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     }),
-    
-  delete: (id) => 
+
+  delete: (id) =>
     fetchWithAuth(`/tasks/${id}`, {
       method: 'DELETE',
     }),
@@ -150,8 +168,21 @@ export const systemAPI = {
     fetchWithAuth('/system/status', { method: 'GET' }),
 
   getHealth: () =>
-    fetch('/health').then(res => res.json()),
+    fetch(buildApiUrl('/health')).then(res => res.json()),
 
   getReady: () =>
-    fetch('/ready').then(res => res.json()),
+    fetch(buildApiUrl('/ready')).then(res => res.json()),
+
+  probeReady: async () => {
+    const start = Date.now();
+    const res = await fetch(buildApiUrl('/ready'));
+    const latency = Date.now() - start;
+    const data = await res.json().catch(() => ({}));
+    return {
+      ok: res.ok,
+      statusCode: res.status,
+      latency,
+      data,
+    };
+  },
 };

@@ -1,6 +1,36 @@
+const jwt = require('jsonwebtoken');
 const { pool } = require('../db');
 const { isK8sAvailable, getDeployment } = require('../services/k8sClient.service');
 const { queryPrometheus } = require('../services/evidenceCollector.service');
+const { getDeploymentEnvironment, isCloudDeployment, getJwtSecret } = require('../config/security');
+
+function isRequestAuthenticated(req) {
+  const authHeader = req.headers?.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return false;
+  }
+  const token = authHeader.split(' ')[1];
+  try {
+    jwt.verify(token, getJwtSecret());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sanitizePrometheusUrl(rawUrl) {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.username || parsed.password) {
+      parsed.username = '';
+      parsed.password = '';
+    }
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
 
 const getHealth = (req, res) => {
   res.json({
@@ -22,8 +52,18 @@ const getReady = async (req, res, next) => {
 
 const getSystemStatus = async (req, res, next) => {
   try {
+    const authenticated = isRequestAuthenticated(req);
+    const isCloud = isCloudDeployment();
+
+    // In standalone cloud deployments, detailed system diagnostics require operator authentication
+    if (isCloud && !authenticated) {
+      return res.status(401).json({
+        error: { message: 'Unauthorized', status: 401 }
+      });
+    }
+
     const k8sAvailable = isK8sAvailable();
-    const envType = k8sAvailable ? 'kubernetes' : 'docker-compose';
+    const envType = getDeploymentEnvironment();
     const namespace = process.env.KUBERNETES_NAMESPACE || 'healops';
 
     // 1. Database check & latency
@@ -38,19 +78,41 @@ const getSystemStatus = async (req, res, next) => {
       dbStatus = 'disconnected';
     }
 
-    // 2. Prometheus probe with 2s timeout
+    // 2. Prometheus probe with 2s timeout (skip cluster DNS wait in standalone cloud if unconfigured)
     let promAvailable = false;
     let promError = null;
-    try {
-      const promCheck = await queryPrometheus('up', null, 2000);
-      promAvailable = Boolean(promCheck?.available);
-      promError = promCheck?.error || null;
-    } catch (e) {
+    const configuredPromUrl = process.env.PROMETHEUS_URL || null;
+
+    if (envType === 'cloud' && !configuredPromUrl) {
       promAvailable = false;
-      promError = e.message;
+      promError = 'Prometheus is not configured in standalone cloud deployment (in-cluster service unreachable)';
+    } else {
+      try {
+        const promCheck = await queryPrometheus('up', null, 2000);
+        promAvailable = Boolean(promCheck?.available);
+        promError = promCheck?.error || null;
+      } catch (e) {
+        promAvailable = false;
+        promError = e.message;
+      }
     }
 
-    // 3. Kubernetes deployment details if in cluster
+    // For unauthenticated local callers (e.g. smoke checks), return a minimal non-sensitive status payload
+    if (!authenticated) {
+      return res.json({
+        environment: envType,
+        version: '1.0.0',
+        timestamp: new Date().toISOString(),
+        services: {
+          backend: { status: 'healthy' },
+          database: { status: dbStatus },
+          prometheus: { available: promAvailable }
+        },
+        kubernetes: { available: k8sAvailable }
+      });
+    }
+
+    // 3. Kubernetes deployment details if in cluster (authenticated only)
     const k8sDetails = {
       available: k8sAvailable,
       cluster_type: envType,
@@ -71,6 +133,8 @@ const getSystemStatus = async (req, res, next) => {
       } catch (err) {
         k8sDetails.deploymentError = err.message;
       }
+    } else if (envType === 'cloud') {
+      k8sDetails.message = 'Kubernetes cluster API unavailable in standalone cloud deployment (in-cluster ServiceAccount token not detected)';
     } else {
       k8sDetails.message = 'Kubernetes in-cluster ServiceAccount token not detected (running in standalone Docker Compose)';
     }
@@ -103,7 +167,7 @@ const getSystemStatus = async (req, res, next) => {
         },
         prometheus: {
           available: promAvailable,
-          configured_url: process.env.PROMETHEUS_URL || 'http://healops-prometheus.healops.svc.cluster.local:9090',
+          configured_url: sanitizePrometheusUrl(configuredPromUrl) || (envType === 'cloud' ? null : 'http://healops-prometheus.healops.svc.cluster.local:9090'),
           error: promError
         }
       },
