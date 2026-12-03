@@ -7,8 +7,9 @@ export default function Header() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
-  const [envType, setEnvType] = useState('docker-compose');
-  const [platform, setPlatform] = useState('docker-compose');
+  const [envType, setEnvType] = useState(null);
+  const [platform, setPlatform] = useState(null);
+  const [statusError, setStatusError] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -17,9 +18,14 @@ export default function Header() {
         if (mounted && data?.environment) {
           setEnvType(data.environment);
           if (data.platform) setPlatform(data.platform);
+          setStatusError(false);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (mounted) {
+          setStatusError(true);
+        }
+      });
     return () => { mounted = false; };
   }, []);
 
@@ -31,7 +37,11 @@ export default function Header() {
           cluster: platform === 'vercel' ? 'vercel-cloud / neon-postgres' : 'cloud-hosted / neon-postgres',
           badge: 'CLOUD HOSTED',
         }
-      : { cluster: 'local-compose / docker-desktop', badge: 'LOCAL COMPOSE' };
+      : envType === 'docker-compose'
+      ? { cluster: 'local-compose / docker-desktop', badge: 'LOCAL COMPOSE' }
+      : statusError
+      ? { cluster: 'telemetry-unavailable', badge: 'UNAVAILABLE' }
+      : { cluster: 'detecting-environment...', badge: 'DETECTING' };
 
   const handleLogout = () => {
     logout();

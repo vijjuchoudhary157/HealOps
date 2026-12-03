@@ -1,45 +1,54 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { systemAPI } from '../services/api';
+import { useSmartPolling } from '../utils/polling';
 
 export default function SystemHealth() {
   const navigate = useNavigate();
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [probeRunning, setProbeRunning] = useState(false);
   const [probeResult, setProbeResult] = useState(null);
   const [liveClock, setLiveClock] = useState('');
 
-  // Clock
+  // Clock (paused when tab is hidden)
   useEffect(() => {
     const update = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const now = new Date();
       setLiveClock(now.toISOString().replace('T', ' ').substring(0, 19) + ' UTC');
     };
     update();
     const interval = setInterval(update, 1000);
-    return () => clearInterval(interval);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', update);
+    };
   }, []);
 
   const loadStatus = useCallback(async () => {
     try {
+      setRefreshing(true);
       setError(null);
       const data = await systemAPI.getStatus();
-      setStatus(data);
+      setStatus(data || null);
     } catch (err) {
       console.error('Failed to load system status:', err);
+      setStatus(null);
       setError('Unable to reach backend diagnostic API.');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => {
-    loadStatus();
-    const timer = setInterval(loadStatus, 10000);
-    return () => clearInterval(timer);
-  }, [loadStatus]);
+  const { triggerRefresh, intervalSeconds, isPaused } = useSmartPolling({
+    callback: loadStatus,
+    environment: loading ? null : (status?.environment || 'unavailable'),
+  });
 
   const triggerDiagnosticProbe = async () => {
     try {
@@ -51,8 +60,7 @@ export default function SystemHealth() {
         database: probe.data?.database || 'unknown',
         status: probe.data?.status || 'unknown'
       });
-      // Refresh status as well
-      await loadStatus();
+      await triggerRefresh();
     } catch (e) {
       setProbeResult({
         ok: false,
@@ -67,8 +75,13 @@ export default function SystemHealth() {
   const isK8s = status?.environment === 'kubernetes';
   const isCloud = status?.environment === 'cloud';
   const cloudProvider = status?.platform === 'vercel' ? 'Vercel Functions' : status?.platform === 'render' ? 'Render' : 'Cloud';
-  const backendMem = status?.services?.backend?.memory;
-  const dbPool = status?.services?.database?.pool;
+  const backendInfo = status?.services?.backend;
+  const backendMem = backendInfo?.memory;
+  const dbInfo = status?.services?.database;
+  const dbPool = dbInfo?.pool;
+  const backendHealthy = backendInfo?.status === 'healthy';
+  const dbConnected = dbInfo?.status === 'connected';
+  const onlineServicesCount = 1 + (backendHealthy ? 1 : 0) + (dbConnected ? 1 : 0);
 
   if (loading) {
     return (
@@ -90,23 +103,31 @@ export default function SystemHealth() {
             {isK8s ? 'cloud_done' : 'dns'}
           </span>
           <div className="flex items-center gap-2 flex-wrap">
-            <span className={`font-label-code-sm text-label-code-sm font-bold uppercase tracking-wider ${isK8s ? 'text-tertiary' : 'text-secondary'}`}>
-              {isK8s ? 'Kubernetes In-Cluster Mode' : isCloud ? `Standalone Cloud Mode (${cloudProvider} + Neon)` : 'Standalone Docker Compose Mode'}
+            <span className={`font-label-code-sm text-label-code-sm font-bold uppercase tracking-wider ${isK8s ? 'text-tertiary' : status ? 'text-secondary' : 'text-outline'}`}>
+              {isK8s
+                ? 'Kubernetes In-Cluster Mode'
+                : isCloud
+                ? `Standalone Cloud Mode (${cloudProvider} + Neon)`
+                : status
+                ? 'Standalone Docker Compose Mode'
+                : 'Backend Telemetry Unavailable'}
             </span>
             <span className="font-body-sm text-body-sm text-on-surface-variant">
               {isK8s
                 ? 'Monitoring active namespace "healops". Live cluster deployment and Prometheus telemetry.'
                 : isCloud
                 ? 'Cloud deployment active. Backend API and Neon PostgreSQL are connected; in-cluster Kubernetes and Prometheus telemetry are unavailable.'
-                : 'Local environment active. Kubernetes cluster workloads and node telemetry are inactive in Compose.'}
+                : status
+                ? 'Local environment active. Kubernetes cluster workloads and node telemetry are inactive in Compose.'
+                : 'Unable to reach /api/system/status; infrastructure status cannot be verified.'}
             </span>
           </div>
         </div>
 
         <div className="flex items-center gap-2 flex-shrink-0">
-          <span className={`inline-block w-2 h-2 rounded-full ${status?.services?.backend?.status === 'healthy' ? 'bg-tertiary animate-pulse' : 'bg-error'}`}></span>
-          <span className="font-label-code-sm text-label-code-sm font-mono text-tertiary">
-            Backend API: Healthy
+          <span className={`inline-block w-2 h-2 rounded-full ${backendHealthy ? 'bg-tertiary animate-pulse' : 'bg-error'}`}></span>
+          <span className={`font-label-code-sm text-label-code-sm font-mono ${backendHealthy ? 'text-tertiary' : 'text-error'}`}>
+            Backend API: {backendHealthy ? 'Healthy' : 'Unavailable'}
           </span>
         </div>
       </div>
@@ -114,7 +135,7 @@ export default function SystemHealth() {
       {error && (
         <div className="p-space-md rounded bg-error-container/20 border border-error/40 text-error flex items-center justify-between font-body-sm text-body-sm">
           <span>{error}</span>
-          <button onClick={loadStatus} className="underline font-bold">Retry</button>
+          <button onClick={triggerRefresh} className="underline font-bold">Retry</button>
         </div>
       )}
 
@@ -127,11 +148,15 @@ export default function SystemHealth() {
             </span>
             <span className="font-label-code-sm text-label-code-sm text-outline">/</span>
             <span className="font-label-code-sm text-label-code-sm text-on-surface-variant flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-tertiary"></span>
-              {isK8s ? 'healops-cluster (healops namespace)' : isCloud ? `${cloudProvider} (Neon PostgreSQL)` : 'Docker Compose (healops-network)'}
+              <span className={`w-2 h-2 rounded-full ${status ? 'bg-tertiary' : 'bg-outline'}`}></span>
+              {isK8s ? 'healops-cluster (healops namespace)' : isCloud ? `${cloudProvider} (Neon PostgreSQL)` : status ? 'Docker Compose (healops-network)' : 'Telemetry Unavailable'}
             </span>
             <span className="font-label-code-sm text-label-code-sm text-outline">|</span>
             <span className="font-label-code-sm text-label-code-sm text-on-surface-variant font-mono">{liveClock}</span>
+            <span className="font-label-code-sm text-label-code-sm text-outline">|</span>
+            <span className="font-label-code-sm text-label-code-sm text-on-surface-variant">
+              {isPaused ? 'Polling paused (hidden)' : `Poll: ${intervalSeconds}s`}
+            </span>
           </div>
           <h1 className="font-headline-lg text-headline-lg text-on-surface font-bold tracking-tight">
             System Health &amp; Infrastructure Telemetry
@@ -140,6 +165,16 @@ export default function SystemHealth() {
 
         {/* Actions */}
         <div className="flex flex-wrap items-center gap-space-sm">
+          <button
+            onClick={triggerRefresh}
+            disabled={refreshing}
+            className="px-3 py-1.5 rounded bg-surface-container hover:bg-surface-container-high text-on-surface font-label-code-sm text-label-code-sm flex items-center gap-1.5 transition-colors shadow-sm disabled:opacity-60"
+            title="Refresh System Status"
+          >
+            <span className={`material-symbols-outlined text-[16px] text-secondary ${refreshing ? 'animate-spin' : ''}`}>refresh</span>
+            <span>Refresh</span>
+          </button>
+
           <button
             onClick={triggerDiagnosticProbe}
             disabled={probeRunning}
@@ -184,18 +219,26 @@ export default function SystemHealth() {
         <div className="bg-surface-container-low rounded-xl p-space-md flex flex-col justify-between shadow-sm">
           <div className="flex items-center justify-between">
             <span className="font-label-code-sm text-label-code-sm text-on-surface-variant uppercase">Backend Status</span>
-            <span className="flex items-center gap-1 font-label-code-sm text-label-code-sm px-1.5 py-0.5 rounded bg-tertiary-container/30 text-tertiary font-bold">
-              Healthy
+            <span className={`flex items-center gap-1 font-label-code-sm text-label-code-sm px-1.5 py-0.5 rounded font-bold ${
+              backendHealthy ? 'bg-tertiary-container/30 text-tertiary' : 'bg-error-container/30 text-error'
+            }`}>
+              {backendHealthy ? 'Healthy' : 'Unavailable'}
             </span>
           </div>
           <div className="mt-space-sm">
             <div className="flex items-baseline gap-2">
               <span className="font-headline-lg text-headline-lg font-bold text-on-surface">
-                {status?.services?.backend?.uptime_seconds ? `${Math.floor(status.services.backend.uptime_seconds / 60)}m` : 'Online'}
+                {typeof backendInfo?.uptime_seconds === 'number'
+                  ? backendInfo.uptime_seconds < 60
+                    ? `${backendInfo.uptime_seconds}s`
+                    : `${Math.floor(backendInfo.uptime_seconds / 60)}m`
+                  : 'N/A'}
               </span>
               <span className="font-label-code-sm text-label-code-sm text-outline">uptime</span>
             </div>
-            <p className="font-body-sm text-[11px] text-on-surface-variant mt-1">Express REST API</p>
+            <p className="font-body-sm text-[11px] text-on-surface-variant mt-1">
+              {backendInfo?.framework || 'Express'} {backendInfo?.runtime ? `• ${backendInfo.runtime}` : 'REST API'}
+            </p>
           </div>
         </div>
 
@@ -204,18 +247,18 @@ export default function SystemHealth() {
           <div className="flex items-center justify-between">
             <span className="font-label-code-sm text-label-code-sm text-on-surface-variant uppercase">Node.js RSS Memory</span>
             <span className="font-label-code-sm text-label-code-sm text-secondary font-medium font-mono">
-              Heap: {backendMem?.heap_used_mb || 42}MB
+              Heap: {typeof backendMem?.heap_used_mb === 'number' ? `${backendMem.heap_used_mb}MB` : 'N/A'}
             </span>
           </div>
           <div className="mt-space-sm">
             <div className="flex items-baseline gap-2">
               <span className="font-headline-lg text-headline-lg font-bold text-on-surface">
-                {backendMem?.rss_mb ? `${backendMem.rss_mb} MB` : '98 MB'}
+                {typeof backendMem?.rss_mb === 'number' ? `${backendMem.rss_mb} MB` : 'N/A'}
               </span>
               <span className="font-label-code-sm text-label-code-sm text-outline">RSS</span>
             </div>
             <p className="font-body-sm text-[11px] text-on-surface-variant mt-1">
-              Max Heap: {backendMem?.heap_total_mb || 64} MB
+              Total Heap: {typeof backendMem?.heap_total_mb === 'number' ? `${backendMem.heap_total_mb} MB` : 'N/A'}
             </p>
           </div>
         </div>
@@ -224,19 +267,19 @@ export default function SystemHealth() {
         <div className="bg-surface-container-low rounded-xl p-space-md flex flex-col justify-between shadow-sm">
           <div className="flex items-center justify-between">
             <span className="font-label-code-sm text-label-code-sm text-on-surface-variant uppercase">PostgreSQL Ping</span>
-            <span className="font-label-code-sm text-label-code-sm text-tertiary font-bold">
-              {status?.services?.database?.status === 'connected' ? 'Connected' : 'Error'}
+            <span className={`font-label-code-sm text-label-code-sm font-bold ${dbConnected ? 'text-tertiary' : status ? 'text-error' : 'text-outline'}`}>
+              {dbConnected ? 'Connected' : status ? 'Disconnected' : 'Unknown'}
             </span>
           </div>
           <div className="mt-space-sm">
             <div className="flex items-baseline gap-2">
-              <span className="font-headline-lg text-headline-lg font-bold text-tertiary">
-                {status?.services?.database?.latency_ms !== null ? `${status.services.database.latency_ms}ms` : '< 2ms'}
+              <span className={`font-headline-lg text-headline-lg font-bold ${dbConnected ? 'text-tertiary' : 'text-outline'}`}>
+                {typeof dbInfo?.latency_ms === 'number' ? `${dbInfo.latency_ms}ms` : 'N/A'}
               </span>
               <span className="font-label-code-sm text-label-code-sm text-outline">latency</span>
             </div>
             <p className="font-body-sm text-[11px] text-on-surface-variant mt-1">
-              Pool: {dbPool?.total || 1} connections active
+              Pool: {dbPool?.total ?? 'N/A'} connections
             </p>
           </div>
         </div>
@@ -295,9 +338,15 @@ export default function SystemHealth() {
             <span className="material-symbols-outlined text-primary text-[20px]">dns</span>
             <h2 className="font-headline-md text-headline-md text-on-surface font-semibold">Core Services Health</h2>
           </div>
-          <span className="font-label-code-sm text-label-code-sm text-tertiary bg-tertiary-container/20 px-2 py-1 rounded font-medium flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
-            {isCloud ? '3 of 3 Cloud Services Online' : '3 of 3 Local Services Online'}
+          <span className={`font-label-code-sm text-label-code-sm px-2 py-1 rounded font-medium flex items-center gap-1.5 ${
+            status ? 'text-tertiary bg-tertiary-container/20' : 'text-outline bg-surface-container'
+          }`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${status ? 'bg-tertiary' : 'bg-outline'}`}></span>
+            {!status
+              ? 'Status Unverified'
+              : isCloud
+              ? `${onlineServicesCount} of 3 Cloud Services Online`
+              : `${onlineServicesCount} of 3 Local Services Online`}
           </span>
         </div>
 

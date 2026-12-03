@@ -278,4 +278,148 @@ describe('Phase 11B Cloud Compatibility & Security Configuration', () => {
       }
     });
   });
+
+  describe('Phase 12H Environment Runtime, Remediation Capability & RCA Evidence Honesty', () => {
+    const origEnv = { ...process.env };
+
+    afterEach(() => {
+      process.env = { ...origEnv };
+      jest.restoreAllMocks();
+    });
+
+    it('reports dynamic runtime metadata and remediation availability in /api/system/status', async () => {
+      const { pool } = require('../src/db');
+      const { getSystemStatus } = require('../src/controllers/sys.controller');
+
+      process.env.VERCEL = '1';
+      process.env.DEPLOYMENT_ENV = 'cloud';
+      process.env.JWT_SECRET = 'phase12h_cloud_jwt_secret_123456';
+
+      jest.spyOn(k8sClient, 'isK8sAvailable').mockReturnValue(false);
+      jest.spyOn(pool, 'query').mockResolvedValue({ rows: [{ '?column?': 1 }] });
+
+      const token = jwt.sign({ id: 1, email: 'ops@healops.dev' }, process.env.JWT_SECRET);
+      const req = { headers: { authorization: `Bearer ${token}` } };
+      const res = {
+        status: jest.fn().mockReturnThis(),
+        json: jest.fn(),
+      };
+      const next = jest.fn();
+
+      await getSystemStatus(req, res, next);
+      expect(next).not.toHaveBeenCalled();
+      const payload = res.json.mock.calls[0][0];
+
+      expect(payload.environment).toBe('cloud');
+      expect(payload.platform).toBe('vercel');
+      expect(payload.services.backend.framework).toMatch(/^Express \d+/);
+      expect(payload.services.backend.runtime).toBe('Vercel Serverless');
+      expect(payload.remediation.available).toBe(false);
+      expect(payload.remediation.mode).toBe('unavailable');
+      expect(payload.remediation.allowed_actions).toContain('restart_deployment');
+    });
+
+    it('reports remediation available when Kubernetes connectivity is verified', async () => {
+      const { pool } = require('../src/db');
+      const { getSystemStatus } = require('../src/controllers/sys.controller');
+
+      delete process.env.VERCEL;
+      delete process.env.DEPLOYMENT_ENV;
+      process.env.JWT_SECRET = 'phase12h_k8s_jwt_secret_123456';
+
+      jest.spyOn(k8sClient, 'isK8sAvailable').mockReturnValue(true);
+      jest.spyOn(k8sClient, 'getDeployment').mockResolvedValue({
+        body: { status: { replicas: 1, readyReplicas: 1, availableReplicas: 1, updatedReplicas: 1 } },
+      });
+      jest.spyOn(pool, 'query').mockResolvedValue({ rows: [{ '?column?': 1 }] });
+
+      const token = jwt.sign({ id: 2, email: 'k8s@healops.dev' }, process.env.JWT_SECRET);
+      const req = { headers: { authorization: `Bearer ${token}` } };
+      const res = {
+        status: jest.fn().mockReturnThis(),
+        json: jest.fn(),
+      };
+      const next = jest.fn();
+
+      await getSystemStatus(req, res, next);
+      const payload = res.json.mock.calls[0][0];
+
+      expect(payload.environment).toBe('kubernetes');
+      expect(payload.remediation.available).toBe(true);
+      expect(payload.remediation.mode).toBe('in-cluster-rbac');
+      expect(payload.remediation.service_account).toBe('healops-remediation-sa');
+    });
+
+    it('frames rule-based RCA as alert-derived hypothesis without unmeasured threshold claims when Prometheus is unavailable', () => {
+      const { generateRuleBasedAnalysis } = require('../src/services/analysisEngine.service');
+
+      const alertNames = [
+        'HighHTTPErrorRate',
+        'HighContainerMemoryUsage',
+        'HighCPUThrottling',
+        'BackendUnavailable',
+        'HighAPILatency',
+        'PodCrashLooping',
+      ];
+
+      for (const alertname of alertNames) {
+        const result = generateRuleBasedAnalysis(
+          {
+            id: 99,
+            alertname,
+            severity: 'warning',
+            summary: `Synthetic ${alertname}`,
+            labels: { component: 'demo-service', pod: 'demo-pod' },
+          },
+          {
+            prometheus: { reachable: false, metrics: {}, derived: { memory_usage_percent: null } },
+            timeline: [],
+          }
+        );
+
+        expect(result.confidence).toBe('low (40%)');
+        expect(result.evidence.corroborating_metrics).toEqual([]);
+        expect(result.evidence.telemetry_available).toBe(false);
+        expect(result.evidence.evidence_classification).toBe('alert_payload_only');
+        expect(result.probable_root_cause).toMatch(/hypothesis|unmeasured/i);
+        expect(result.probable_root_cause).not.toMatch(/exceeding 10%|exceeding 25%|exceeding 1\.5/i);
+        expect(result.explanation).not.toMatch(/exceeds 85%|up == 0|> 1\.5s/i);
+        expect(result.explanation).toMatch(/Prometheus query API was unavailable/i);
+      }
+    });
+
+    it('includes measured metrics and higher confidence when Prometheus telemetry is available', () => {
+      const { generateRuleBasedAnalysis } = require('../src/services/analysisEngine.service');
+
+      const result = generateRuleBasedAnalysis(
+        {
+          id: 100,
+          alertname: 'HighHTTPErrorRate',
+          severity: 'critical',
+          summary: '5xx spike',
+          labels: { component: 'healops-backend', pod: 'healops-backend-abc' },
+        },
+        {
+          prometheus: {
+            reachable: true,
+            metrics: {
+              httpErrorRate: { status: 'available', value: '14.25' },
+              httpRequestRate: { status: 'available', value: '8.50' },
+            },
+            derived: { memory_usage_percent: null },
+          },
+          timeline: [{ event_type: 'firing', summary: 'Alert triggered' }],
+        }
+      );
+
+      expect(result.confidence).toBe('high (92%)');
+      expect(result.evidence.telemetry_available).toBe(true);
+      expect(result.evidence.evidence_classification).toBe('measured_prometheus_telemetry');
+      expect(result.evidence.corroborating_metrics).toEqual([
+        'HTTP 5xx Error Rate: 14.25%',
+        'Total request throughput: 8.50 req/s',
+      ]);
+      expect(result.probable_root_cause).toMatch(/14\.25%/);
+    });
+  });
 });

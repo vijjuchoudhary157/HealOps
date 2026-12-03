@@ -1,8 +1,16 @@
 const jwt = require('jsonwebtoken');
+const expressPkg = require('express/package.json');
 const { pool } = require('../db');
-const { isK8sAvailable, getDeployment } = require('../services/k8sClient.service');
+const k8sClient = require('../services/k8sClient.service');
 const { queryPrometheus } = require('../services/evidenceCollector.service');
-const { getDeploymentEnvironment, getCloudPlatform, isCloudDeployment, getJwtSecret } = require('../config/security');
+const { ALLOWED_ACTIONS, ALLOWED_TARGETS, ALLOWED_NAMESPACES } = require('../services/remediation.service');
+const {
+  getDeploymentEnvironment,
+  getCloudPlatform,
+  isCloudDeployment,
+  isServerlessRuntime,
+  getJwtSecret,
+} = require('../config/security');
 
 function isRequestAuthenticated(req) {
   const authHeader = req.headers?.authorization;
@@ -62,7 +70,7 @@ const getSystemStatus = async (req, res, next) => {
       });
     }
 
-    const k8sAvailable = isK8sAvailable();
+    const k8sAvailable = k8sClient.isK8sAvailable();
     const envType = getDeploymentEnvironment();
     const platform = getCloudPlatform();
     const namespace = process.env.KUBERNETES_NAMESPACE || 'healops';
@@ -122,7 +130,7 @@ const getSystemStatus = async (req, res, next) => {
 
     if (k8sAvailable) {
       try {
-        const deploy = await getDeployment(namespace, 'healops-backend');
+        const deploy = await k8sClient.getDeployment(namespace, 'healops-backend');
         const status = deploy.body?.status || {};
         k8sDetails.deployment = {
           name: 'healops-backend',
@@ -141,6 +149,12 @@ const getSystemStatus = async (req, res, next) => {
     }
 
     const mem = process.memoryUsage();
+    const expressMajor = String(expressPkg?.version || '5').split('.')[0];
+    const runtimeLabel = isServerlessRuntime()
+      ? 'Vercel Serverless'
+      : envType === 'kubernetes'
+      ? 'Kubernetes Pod'
+      : 'Node.js Process';
 
     res.json({
       environment: envType,
@@ -150,6 +164,8 @@ const getSystemStatus = async (req, res, next) => {
       services: {
         backend: {
           status: 'healthy',
+          framework: `Express ${expressMajor}`,
+          runtime: runtimeLabel,
           uptime_seconds: Math.floor(process.uptime()),
           node_version: process.version,
           memory: {
@@ -173,7 +189,20 @@ const getSystemStatus = async (req, res, next) => {
           error: promError
         }
       },
-      kubernetes: k8sDetails
+      kubernetes: k8sDetails,
+      remediation: {
+        available: k8sAvailable,
+        mode: k8sAvailable ? 'in-cluster-rbac' : 'unavailable',
+        allowed_actions: ALLOWED_ACTIONS,
+        allowed_targets: ALLOWED_TARGETS,
+        allowed_namespaces: ALLOWED_NAMESPACES,
+        default_target: ALLOWED_TARGETS[0] || 'healops-backend',
+        default_namespace: namespace,
+        service_account: k8sAvailable ? 'healops-remediation-sa' : null,
+        reason: k8sAvailable
+          ? null
+          : k8sDetails.message
+      }
     });
   } catch (err) {
     next(err);

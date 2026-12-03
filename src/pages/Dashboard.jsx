@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { incidentsAPI, tasksAPI, remediationAPI, systemAPI } from '../services/api';
+import { useSmartPolling } from '../utils/polling';
+import { getEnvironmentDisplay } from '../utils/environment';
 
 export default function Dashboard() {
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [incidentStats, setIncidentStats] = useState({
     total: 0,
@@ -20,19 +23,25 @@ export default function Dashboard() {
   const [liveClock, setLiveClock] = useState('');
   const [calculatedMttr, setCalculatedMttr] = useState('N/A');
 
-  // Clock tick
+  // Clock tick (paused while tab is hidden)
   useEffect(() => {
     const updateClock = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const now = new Date();
       setLiveClock(now.toISOString().replace('T', ' ').substring(0, 19) + ' UTC');
     };
     updateClock();
     const interval = setInterval(updateClock, 1000);
-    return () => clearInterval(interval);
+    document.addEventListener('visibilitychange', updateClock);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', updateClock);
+    };
   }, []);
 
   const loadDashboardData = useCallback(async () => {
     try {
+      setRefreshing(true);
       setError(null);
 
       // Concurrent fetch of all dashboard sources
@@ -88,23 +97,41 @@ export default function Dashboard() {
         setRecentRemediations(remListRes.value.remediations || []);
       }
 
-      // 5. System status
+      // 5. System status (do not keep stale healthy status if backend unreachable)
       if (sysRes.status === 'fulfilled' && sysRes.value) {
         setSystemStatus(sysRes.value);
+      } else {
+        setSystemStatus(null);
+      }
+
+      const allFailed = [statsRes, incListRes, tasksRes, remListRes, sysRes].every(
+        r => r.status === 'rejected'
+      );
+      if (allFailed) {
+        setError('Unable to load telemetry metrics. Check backend connectivity.');
       }
     } catch (err) {
       console.error('Failed to load dashboard metrics:', err);
       setError('Unable to load telemetry metrics. Check backend connectivity.');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => {
-    loadDashboardData();
-    const interval = setInterval(loadDashboardData, 10000);
-    return () => clearInterval(interval);
-  }, [loadDashboardData]);
+  const pollingEnvironment = loading ? null : (systemStatus?.environment || 'unavailable');
+  const { triggerRefresh, intervalSeconds, isPaused } = useSmartPolling({
+    callback: loadDashboardData,
+    environment: pollingEnvironment,
+  });
+
+  const envDisplay = getEnvironmentDisplay(systemStatus);
+  const backendInfo = systemStatus?.services?.backend;
+  const dbInfo = systemStatus?.services?.database;
+  const promInfo = systemStatus?.services?.prometheus;
+  const backendOnline = backendInfo?.status === 'healthy';
+  const dbConnected = dbInfo?.status === 'connected';
+  const onlineServiceCount = 1 + (backendOnline ? 1 : 0) + (dbConnected ? 1 : 0);
 
   // Derived task counts
   const pendingTasks = tasks.filter(t => t.status === 'pending').length;
@@ -156,7 +183,7 @@ export default function Dashboard() {
             <span className="font-body-sm text-body-sm font-medium">{error}</span>
           </div>
           <button
-            onClick={loadDashboardData}
+            onClick={triggerRefresh}
             className="px-3 py-1 rounded bg-error text-on-error font-label-code-sm text-label-code-sm font-bold hover:bg-error/90"
           >
             Retry
@@ -171,10 +198,14 @@ export default function Dashboard() {
             <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight">Cluster Overview &amp; Task Health</h1>
             <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-surface-container-high text-tertiary">
               <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-tertiary opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-tertiary"></span>
+                {!isPaused && (
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-tertiary opacity-75"></span>
+                )}
+                <span className={`relative inline-flex rounded-full h-2 w-2 ${isPaused ? 'bg-outline' : 'bg-tertiary'}`}></span>
               </span>
-              <span className="font-label-code-sm text-label-code-sm font-medium">Auto-refreshing (10s)</span>
+              <span className="font-label-code-sm text-label-code-sm font-medium">
+                {isPaused ? 'Auto-refresh paused (hidden)' : `Auto-refreshing (${intervalSeconds}s)`}
+              </span>
             </div>
             <span className="font-label-code-sm text-label-code-sm text-outline-variant">|</span>
             <span className="font-label-code-sm text-label-code-sm text-on-surface-variant font-mono">{liveClock}</span>
@@ -182,23 +213,34 @@ export default function Dashboard() {
           <p className="font-body-sm text-body-sm text-on-surface-variant">
             Environment:{' '}
             <span className="font-label-code-sm text-label-code-sm text-secondary font-semibold">
-              {systemStatus?.environment === 'kubernetes'
-                ? 'kubernetes-cluster'
-                : systemStatus?.environment === 'cloud'
-                ? `cloud-hosted (${systemStatus?.platform === 'vercel' ? 'vercel' : 'cloud'} + neon)`
-                : 'local-docker-compose'}
+              {envDisplay.modeLabel}
             </span>
             {' '}• Self-Healing Engine:{' '}
             <span className={`font-label-code-sm text-label-code-sm font-semibold ${
               systemStatus?.kubernetes?.available ? 'text-tertiary' : 'text-outline'
             }`}>
-              {systemStatus?.kubernetes?.available ? 'ARMED (restart_deployment)' : 'IN-CLUSTER ONLY (K8s Unavailable)'}
+              {systemStatus?.kubernetes?.available
+                ? 'ARMED (restart_deployment)'
+                : systemStatus?.environment === 'cloud'
+                ? 'UNAVAILABLE (Cloud Mode — No K8s)'
+                : systemStatus
+                ? 'IN-CLUSTER ONLY (K8s Unavailable)'
+                : 'UNKNOWN (Telemetry Unavailable)'}
             </span>
           </p>
         </div>
 
         {/* Actions Toolbar */}
         <div className="flex items-center gap-space-sm flex-wrap">
+          <button
+            onClick={triggerRefresh}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 px-space-sm py-1.5 rounded bg-surface-container-high hover:bg-surface-bright text-on-surface font-label-code-sm text-label-code-sm transition-all shadow-sm disabled:opacity-60"
+            title="Refresh Dashboard Data"
+          >
+            <span className={`material-symbols-outlined text-[16px] text-secondary ${refreshing ? 'animate-spin' : ''}`}>refresh</span>
+            <span>Refresh</span>
+          </button>
           <button
             onClick={exportTelemetryJson}
             className="inline-flex items-center gap-1.5 px-space-sm py-1.5 rounded bg-surface-container-high hover:bg-surface-bright text-on-surface font-label-code-sm text-label-code-sm transition-all shadow-sm"
@@ -248,7 +290,7 @@ export default function Dashboard() {
               <span className="font-label-code-sm text-label-code-sm text-on-surface-variant">total incidents</span>
             </div>
             <p className="font-body-sm text-body-sm text-on-surface-variant">
-              {incidentStats.by_status.acknowledged} acknowledged â€¢ {incidentStats.by_status.resolved} resolved
+              {incidentStats.by_status.acknowledged} acknowledged • {incidentStats.by_status.resolved} resolved
             </p>
           </div>
           <div className="mt-space-md pt-space-xs flex flex-col gap-1.5">
@@ -280,7 +322,9 @@ export default function Dashboard() {
         <div className="p-space-md rounded-xl bg-surface-container-low shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between pb-1">
             <span className="font-label-code-sm text-label-code-sm uppercase tracking-wider text-outline font-semibold">Services Status</span>
-            <span className="font-label-code-sm text-label-code-sm text-secondary font-semibold">3/3 Online</span>
+            <span className={`font-label-code-sm text-label-code-sm font-semibold ${systemStatus ? 'text-secondary' : 'text-outline'}`}>
+              {systemStatus ? `${onlineServiceCount}/3 Online` : 'Status Unverified'}
+            </span>
           </div>
           <div className="flex flex-col gap-2 mt-1">
             <div className="flex items-center justify-between py-0.5">
@@ -289,39 +333,49 @@ export default function Dashboard() {
                 <span className="font-body-sm text-body-sm font-medium text-on-surface">Frontend UI</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className="font-label-code-sm text-label-code-sm text-on-surface-variant">Nginx / Vite</span>
-                <span className="font-label-code-sm text-label-code-sm px-1 py-0.2 rounded bg-surface-container text-tertiary">HTTP 200</span>
+                <span className="font-label-code-sm text-label-code-sm text-on-surface-variant">{envDisplay.frontendLabel}</span>
+                <span className="font-label-code-sm text-label-code-sm px-1 py-0.2 rounded bg-surface-container text-tertiary">Active</span>
               </div>
             </div>
             <div className="flex items-center justify-between py-0.5">
               <div className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+                <span className={`w-1.5 h-1.5 rounded-full ${backendOnline ? 'bg-tertiary' : systemStatus ? 'bg-error' : 'bg-outline'}`}></span>
                 <span className="font-body-sm text-body-sm font-medium text-on-surface">Backend API</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="font-label-code-sm text-label-code-sm text-on-surface-variant">
-                  {systemStatus?.services?.backend?.uptime_seconds ? `${Math.floor(systemStatus.services.backend.uptime_seconds / 60)}m up` : 'Healthy'}
+                  {typeof backendInfo?.uptime_seconds === 'number'
+                    ? backendInfo.uptime_seconds < 60
+                      ? `${backendInfo.uptime_seconds}s up`
+                      : `${Math.floor(backendInfo.uptime_seconds / 60)}m up`
+                    : 'Unavailable'}
                 </span>
-                <span className="font-label-code-sm text-label-code-sm px-1 py-0.2 rounded bg-surface-container text-secondary">Express 4</span>
+                <span className="font-label-code-sm text-label-code-sm px-1 py-0.2 rounded bg-surface-container text-secondary">
+                  {backendInfo?.framework || (backendOnline ? 'Express' : 'Unknown')}
+                </span>
               </div>
             </div>
             <div className="flex items-center justify-between py-0.5">
               <div className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+                <span className={`w-1.5 h-1.5 rounded-full ${dbConnected ? 'bg-tertiary' : systemStatus ? 'bg-error' : 'bg-outline'}`}></span>
                 <span className="font-body-sm text-body-sm font-medium text-on-surface">PostgreSQL</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="font-label-code-sm text-label-code-sm text-on-surface-variant">
-                  {systemStatus?.services?.database?.latency_ms !== null ? `${systemStatus.services.database.latency_ms}ms` : 'Pool OK'}
+                  {typeof dbInfo?.latency_ms === 'number' ? `${dbInfo.latency_ms}ms` : 'N/A'}
                 </span>
-                <span className="font-label-code-sm text-label-code-sm px-1 py-0.2 rounded bg-surface-container text-tertiary">Connected</span>
+                <span className={`font-label-code-sm text-label-code-sm px-1 py-0.2 rounded bg-surface-container ${
+                  dbConnected ? 'text-tertiary' : systemStatus ? 'text-error' : 'text-outline'
+                }`}>
+                  {dbConnected ? 'Connected' : systemStatus ? 'Disconnected' : 'Unknown'}
+                </span>
               </div>
             </div>
           </div>
           <div className="mt-2 pt-1 flex items-center justify-between text-on-surface-variant font-label-code-sm text-label-code-sm">
             <span>Database Pool</span>
-            <span className="text-tertiary font-mono">
-              {systemStatus?.services?.database?.pool ? `${systemStatus.services.database.pool.total} active` : 'Active'}
+            <span className={`${dbInfo?.pool ? 'text-tertiary' : 'text-outline'} font-mono`}>
+              {dbInfo?.pool ? `${dbInfo.pool.total} total` : 'Unavailable'}
             </span>
           </div>
         </div>
@@ -407,10 +461,10 @@ export default function Dashboard() {
           <div className="p-space-lg rounded-xl bg-surface-container-low shadow-sm flex flex-col gap-space-md">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <h2 className="font-headline-md text-headline-md text-on-surface">Backend Telemetry &amp; System Health</h2>
                   <span className="px-1.5 py-0.5 rounded bg-surface-container font-label-code-sm text-label-code-sm text-secondary">
-                    {systemStatus?.environment === 'kubernetes' ? 'Kubernetes In-Cluster' : 'Docker Compose Local'}
+                    {envDisplay.badgeLabel}
                   </span>
                 </div>
                 <p className="font-body-sm text-body-sm text-on-surface-variant">
@@ -418,9 +472,15 @@ export default function Dashboard() {
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <span className={`inline-block w-2 h-2 rounded-full ${systemStatus?.services?.prometheus?.available ? 'bg-tertiary' : 'bg-outline'}`}></span>
+                <span className={`inline-block w-2 h-2 rounded-full ${promInfo?.available ? 'bg-tertiary' : 'bg-outline'}`}></span>
                 <span className="font-label-code-sm text-label-code-sm text-on-surface-variant">
-                  Prometheus: {systemStatus?.services?.prometheus?.available ? 'Scraping' : 'In-Cluster Only'}
+                  Prometheus: {promInfo?.available
+                    ? 'Scraping'
+                    : systemStatus?.environment === 'cloud'
+                    ? 'Unavailable (Cloud Mode)'
+                    : systemStatus
+                    ? 'In-Cluster Only'
+                    : 'Status Unknown'}
                 </span>
               </div>
             </div>
@@ -430,35 +490,43 @@ export default function Dashboard() {
               <div className="p-space-sm rounded bg-surface-container-lowest flex flex-col gap-0.5">
                 <span className="font-label-code-sm text-label-code-sm text-outline">Process Heap Used</span>
                 <span className="font-label-code-md text-label-code-md font-bold text-on-surface">
-                  {systemStatus?.services?.backend?.memory?.heap_used_mb ? `${systemStatus.services.backend.memory.heap_used_mb} MB` : '42.1 MB'}
+                  {typeof backendInfo?.memory?.heap_used_mb === 'number' ? `${backendInfo.memory.heap_used_mb} MB` : 'N/A'}
                 </span>
                 <span className="font-label-code-sm text-[10px] text-on-surface-variant">
-                  Max: {systemStatus?.services?.backend?.memory?.heap_total_mb || '64'} MB
+                  Total Heap: {typeof backendInfo?.memory?.heap_total_mb === 'number' ? `${backendInfo.memory.heap_total_mb} MB` : 'N/A'}
                 </span>
               </div>
 
               <div className="p-space-sm rounded bg-surface-container-lowest flex flex-col gap-0.5">
                 <span className="font-label-code-sm text-label-code-sm text-outline">Process RSS Memory</span>
                 <span className="font-label-code-md text-label-code-md font-bold text-secondary">
-                  {systemStatus?.services?.backend?.memory?.rss_mb ? `${systemStatus.services.backend.memory.rss_mb} MB` : '98.5 MB'}
+                  {typeof backendInfo?.memory?.rss_mb === 'number' ? `${backendInfo.memory.rss_mb} MB` : 'N/A'}
                 </span>
-                <span className="font-label-code-sm text-[10px] text-on-surface-variant">Resident Memory</span>
+                <span className="font-label-code-sm text-[10px] text-on-surface-variant">
+                  {backendInfo?.node_version ? `${backendInfo.node_version} • ${envDisplay.backendRuntimeLabel}` : 'Telemetry Unavailable'}
+                </span>
               </div>
 
               <div className="p-space-sm rounded bg-surface-container-lowest flex flex-col gap-0.5">
                 <span className="font-label-code-sm text-label-code-sm text-outline">DB Query Latency</span>
                 <span className="font-label-code-md text-label-code-md font-bold text-tertiary">
-                  {systemStatus?.services?.database?.latency_ms !== null ? `${systemStatus.services.database.latency_ms} ms` : '< 2 ms'}
+                  {typeof dbInfo?.latency_ms === 'number' ? `${dbInfo.latency_ms} ms` : 'N/A'}
                 </span>
                 <span className="font-label-code-sm text-[10px] text-on-surface-variant">PostgreSQL Ping</span>
               </div>
 
               <div className="p-space-sm rounded bg-surface-container-lowest flex flex-col gap-0.5">
-                <span className="font-label-code-sm text-label-code-sm text-outline">Backend Uptime</span>
+                <span className="font-label-code-sm text-label-code-sm text-outline">Instance Uptime</span>
                 <span className="font-label-code-md text-label-code-md font-bold text-on-surface">
-                  {systemStatus?.services?.backend?.uptime_seconds ? `${Math.floor(systemStatus.services.backend.uptime_seconds / 60)} min` : 'Active'}
+                  {typeof backendInfo?.uptime_seconds === 'number'
+                    ? backendInfo.uptime_seconds < 60
+                      ? `${backendInfo.uptime_seconds}s`
+                      : `${Math.floor(backendInfo.uptime_seconds / 60)} min`
+                    : 'N/A'}
                 </span>
-                <span className="font-label-code-sm text-[10px] text-on-surface-variant">Zero Unplanned Crashes</span>
+                <span className="font-label-code-sm text-[10px] text-on-surface-variant">
+                  {systemStatus ? envDisplay.backendRuntimeLabel : 'Telemetry Unavailable'}
+                </span>
               </div>
             </div>
 
@@ -468,7 +536,7 @@ export default function Dashboard() {
               <div className="flex flex-col text-on-surface-variant font-body-sm text-body-sm">
                 <span className="font-semibold text-on-surface">Telemetry Source Transparency</span>
                 <p className="text-[12px] leading-relaxed mt-0.5">
-                  Live CPU/Memory container timeseries and request throughput graphs are queried directly from Prometheus when running within a Kubernetes cluster. In standalone Docker Compose mode, real process memory and database round-trip telemetry are reported directly from the backend.
+                  {envDisplay.telemetryDescription}
                 </p>
               </div>
             </div>

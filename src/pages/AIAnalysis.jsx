@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { incidentsAPI, analysisAPI, remediationAPI } from '../services/api';
+import { incidentsAPI, analysisAPI, remediationAPI, systemAPI } from '../services/api';
+import { notifyIncidentsUpdated } from '../utils/polling';
 
 export default function AIAnalysis() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -10,6 +11,8 @@ export default function AIAnalysis() {
   const [selectedIncidentId, setSelectedIncidentId] = useState(null);
   const [selectedIncident, setSelectedIncident] = useState(null);
   const [analysis, setAnalysis] = useState(null);
+  const [systemStatus, setSystemStatus] = useState(null);
+  const [loadingSystemStatus, setLoadingSystemStatus] = useState(true);
 
   const [loadingIncidents, setLoadingIncidents] = useState(true);
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
@@ -25,6 +28,31 @@ export default function AIAnalysis() {
   const [remediationMsg, setRemediationMsg] = useState(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
 
+  // Check backend runtime capabilities (Kubernetes / Prometheus / Remediation availability)
+  useEffect(() => {
+    let mounted = true;
+    setLoadingSystemStatus(true);
+    systemAPI.getStatus()
+      .then((data) => {
+        if (mounted) {
+          setSystemStatus(data || null);
+        }
+      })
+      .catch(() => {
+        if (mounted) {
+          setSystemStatus(null);
+        }
+      })
+      .finally(() => {
+        if (mounted) {
+          setLoadingSystemStatus(false);
+        }
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   // 1. Fetch available incidents
   const fetchIncidentsList = useCallback(async () => {
     try {
@@ -36,10 +64,22 @@ export default function AIAnalysis() {
       // Determine initial incident to select
       const paramId = searchParams.get('incidentId');
       if (paramId) {
-        setSelectedIncidentId(parseInt(paramId, 10));
+        const parsedId = parseInt(paramId, 10);
+        if (Number.isFinite(parsedId) && parsedId > 0) {
+          setSelectedIncidentId(parsedId);
+        } else {
+          setSelectedIncidentId(null);
+          setSelectedIncident(null);
+          setAnalysis(null);
+        }
       } else if (list.length > 0) {
         setSelectedIncidentId(list[0].id);
         setSearchParams({ incidentId: list[0].id.toString() }, { replace: true });
+      } else {
+        setSelectedIncidentId(null);
+        setSelectedIncident(null);
+        setAnalysis(null);
+        setRemediations([]);
       }
     } catch (err) {
       console.error('Failed to load incidents for analysis:', err);
@@ -55,16 +95,21 @@ export default function AIAnalysis() {
 
   // 2. Fetch analysis for currently selected incident
   const fetchAnalysisForIncident = useCallback(async (id) => {
-    if (!id) return;
+    if (!id) {
+      setSelectedIncident(null);
+      setAnalysis(null);
+      return;
+    }
     try {
       setLoadingAnalysis(true);
       setError('');
       const data = await analysisAPI.getIncidentAnalysis(id);
-      setSelectedIncident(data.incident);
+      setSelectedIncident(data.incident || null);
       setAnalysis(data.analysis || null);
     } catch (err) {
       console.error(`Failed to load analysis for incident #${id}:`, err);
       setError(err.message || 'Failed to retrieve analysis');
+      setSelectedIncident(null);
       setAnalysis(null);
     } finally {
       setLoadingAnalysis(false);
@@ -123,9 +168,29 @@ export default function AIAnalysis() {
     return () => clearInterval(interval);
   }, [cooldownSeconds]);
 
+  const hasValidSelectedIncident = Boolean(
+    selectedIncidentId &&
+    selectedIncident &&
+    Number(selectedIncident.id) === Number(selectedIncidentId)
+  );
+
+  // Remediation & Prometheus capability flags (default to unavailable unless backend verifies connectivity)
+  const isK8sRemediationAvailable = Boolean(
+    !loadingSystemStatus &&
+    systemStatus &&
+    (systemStatus.remediation
+      ? systemStatus.remediation.available === true
+      : systemStatus.kubernetes?.available === true)
+  );
+  const isPrometheusAvailable = Boolean(systemStatus?.services?.prometheus?.available);
+  const remediationTarget = systemStatus?.remediation?.default_target || 'healops-backend';
+  const remediationNamespace =
+    systemStatus?.remediation?.default_namespace || systemStatus?.kubernetes?.namespace || 'healops';
+  const remediationServiceAccount = systemStatus?.remediation?.service_account || 'healops-remediation-sa';
+
   // 4. Trigger / Regenerate Root Cause Analysis
   const handleRunAnalysis = async () => {
-    if (!selectedIncidentId) return;
+    if (!hasValidSelectedIncident) return;
     try {
       setAnalyzing(true);
       setError('');
@@ -144,13 +209,14 @@ export default function AIAnalysis() {
 
   // 5. Initiate and Execute Remediation (Phase 9D)
   const handleInitiateRemediation = () => {
+    if (!hasValidSelectedIncident || !isK8sRemediationAvailable) return;
     setRemediationMsg(null);
     setAuthorizedChecked(false);
     setShowConfirmModal(true);
   };
 
   const handleExecuteRemediation = async () => {
-    if (!selectedIncidentId || !authorizedChecked) return;
+    if (!hasValidSelectedIncident || !isK8sRemediationAvailable || !authorizedChecked) return;
     try {
       setRemediating(true);
       setShowConfirmModal(false);
@@ -158,8 +224,8 @@ export default function AIAnalysis() {
       const res = await remediationAPI.remediate(selectedIncidentId, {
         approved: true,
         action: 'restart_deployment',
-        target_name: 'healops-backend',
-        target_namespace: 'healops',
+        target_name: remediationTarget,
+        target_namespace: remediationNamespace,
       });
       const st = res.remediation?.status;
       const isSucceeded = st === 'succeeded';
@@ -172,6 +238,7 @@ export default function AIAnalysis() {
       });
       await fetchRemediationsForIncident(selectedIncidentId);
       await fetchAnalysisForIncident(selectedIncidentId);
+      notifyIncidentsUpdated();
     } catch (err) {
       console.error('Remediation execution failed:', err);
       setRemediationMsg({
@@ -186,6 +253,14 @@ export default function AIAnalysis() {
 
   const handleSelectIncident = (idStr) => {
     const id = parseInt(idStr, 10);
+    if (!Number.isFinite(id) || id <= 0) {
+      setSelectedIncidentId(null);
+      setSelectedIncident(null);
+      setAnalysis(null);
+      setRemediations([]);
+      setSearchParams({});
+      return;
+    }
     setSelectedIncidentId(id);
     setSearchParams({ incidentId: id.toString() });
   };
@@ -210,17 +285,24 @@ export default function AIAnalysis() {
 
   // Helper to extract confidence percentage number for circle gauge
   const parseConfidenceScore = (confStr) => {
-    if (!confStr) return 85;
+    if (!confStr) return 0;
     const match = confStr.match(/(\d+)%/);
     if (match) return parseInt(match[1], 10);
     if (confStr.toLowerCase().includes('high')) return 92;
     if (confStr.toLowerCase().includes('medium')) return 75;
-    if (confStr.toLowerCase().includes('low')) return 50;
-    return 80;
+    if (confStr.toLowerCase().includes('low')) return 40;
+    return 0;
   };
 
   const isAI = analysis?.analysis_type === 'ai';
   const confidenceScore = parseConfidenceScore(analysis?.confidence);
+  const measuredMetricsList = analysis?.evidence?.corroborating_metrics || [];
+  const keyMetricsList = analysis?.evidence?.key_metrics || [];
+  const hasMeasuredTelemetry = Boolean(
+    analysis?.evidence?.telemetry_available === true ||
+    measuredMetricsList.length > 0 ||
+    keyMetricsList.length > 0
+  );
 
   return (
     <div className="flex flex-col w-full">
@@ -319,8 +401,8 @@ export default function AIAnalysis() {
           {/* Trigger / Regenerate Button */}
           <button
             onClick={handleRunAnalysis}
-            disabled={!selectedIncidentId || analyzing || loadingAnalysis}
-            className="flex items-center gap-space-xs px-4 py-2 bg-primary hover:bg-primary-fixed-dim text-on-primary font-label-code-md text-label-code-md font-semibold rounded shadow-[0_0_14px_rgba(192,193,255,0.25)] transition-all disabled:opacity-50"
+            disabled={!hasValidSelectedIncident || analyzing || loadingAnalysis || loadingIncidents}
+            className="flex items-center gap-space-xs px-4 py-2 bg-primary hover:bg-primary-fixed-dim text-on-primary font-label-code-md text-label-code-md font-semibold rounded shadow-[0_0_14px_rgba(192,193,255,0.25)] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <span className={`material-symbols-outlined text-[18px] ${analyzing ? 'animate-spin' : ''}`}>
               {analyzing ? 'refresh' : analysis ? 'sync' : 'psychology'}
@@ -353,37 +435,71 @@ export default function AIAnalysis() {
             progress_activity
           </span>
           <p className="font-headline-sm text-headline-sm text-on-surface font-semibold">
-            {analyzing ? 'Collecting Prometheus Evidence & Generating Diagnostic Inference...' : 'Loading Root Cause Analysis...'}
+            {analyzing
+              ? isPrometheusAvailable
+                ? 'Collecting Prometheus Evidence & Generating Diagnostic Inference...'
+                : 'Analyzing Alert Payload & Incident Timeline...'
+              : 'Loading Root Cause Analysis...'}
           </p>
           <span className="font-body-sm text-body-sm text-on-surface-variant">
-            Querying container metrics, HTTP error rates, CPU throttling, and incident timeline...
+            {analyzing && !isPrometheusAvailable
+              ? 'Live Prometheus telemetry is unavailable in this environment; generating payload- and timeline-derived hypotheses...'
+              : 'Querying available Prometheus metrics, incident labels, and recorded timeline events...'}
           </span>
         </div>
       )}
 
-      {/* Empty State: Incident has no analysis yet */}
+      {/* Empty State: No valid incident selected OR no analysis yet */}
       {!loadingAnalysis && !analyzing && !analysis && (
         <div className="p-space-xl bg-surface-container rounded flex flex-col items-center justify-center text-center gap-space-md min-h-[360px] border border-dashed border-outline-variant/40">
           <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center text-primary">
-            <span className="material-symbols-outlined text-[32px]">biotech</span>
+            <span className="material-symbols-outlined text-[32px]">
+              {hasValidSelectedIncident ? 'biotech' : 'inbox'}
+            </span>
           </div>
-          <div className="flex flex-col gap-1 max-w-lg">
-            <h2 className="font-headline-lg text-headline-lg text-on-surface font-bold">
-              No Analysis Generated Yet
-            </h2>
-            <p className="font-body-md text-body-md text-on-surface-variant">
-              Incident {selectedIncident ? `#INC-${selectedIncident.id} (${selectedIncident.alertname})` : ''} has not been analyzed yet.
-              Click the button below to collect real-time telemetry from Prometheus and generate root cause diagnostics.
-            </p>
-          </div>
-          <button
-            onClick={handleRunAnalysis}
-            disabled={!selectedIncidentId}
-            className="flex items-center gap-space-xs px-5 py-2.5 bg-primary hover:bg-primary-fixed-dim text-on-primary font-label-code-md text-label-code-md font-semibold rounded shadow-md transition-all mt-2"
-          >
-            <span className="material-symbols-outlined text-[20px]">psychology</span>
-            <span>Run Incident Root Cause Diagnostics</span>
-          </button>
+          {!hasValidSelectedIncident ? (
+            <>
+              <div className="flex flex-col gap-1 max-w-lg">
+                <h2 className="font-headline-lg text-headline-lg text-on-surface font-bold">
+                  No Incident Selected
+                </h2>
+                <p className="font-body-md text-body-md text-on-surface-variant">
+                  {incidents.length === 0
+                    ? 'No incidents are currently recorded in PostgreSQL. Ingest an Alertmanager webhook or create/select an incident before running root cause diagnostics.'
+                    : 'Select a valid recorded incident from the Target selector above or from Incident Management to view or run diagnostics.'}
+                </p>
+              </div>
+              <button
+                onClick={() => navigate('/incidents')}
+                className="flex items-center gap-space-xs px-5 py-2.5 bg-surface-container-high hover:bg-surface-bright text-on-surface font-label-code-md text-label-code-md font-semibold rounded shadow-sm transition-all mt-2"
+              >
+                <span className="material-symbols-outlined text-[20px]">warning</span>
+                <span>Open Incident Management</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="flex flex-col gap-1 max-w-lg">
+                <h2 className="font-headline-lg text-headline-lg text-on-surface font-bold">
+                  No Analysis Generated Yet
+                </h2>
+                <p className="font-body-md text-body-md text-on-surface-variant">
+                  Incident #INC-{selectedIncident.id} ({selectedIncident.alertname}) has not been analyzed yet.{' '}
+                  {isPrometheusAvailable
+                    ? 'Click below to query available Prometheus telemetry, correlate timeline events, and generate root cause diagnostics.'
+                    : 'Live Prometheus metrics are unavailable in this environment, so diagnostics will analyze alert payload metadata and timeline events as hypotheses.'}
+                </p>
+              </div>
+              <button
+                onClick={handleRunAnalysis}
+                disabled={!hasValidSelectedIncident || analyzing || loadingIncidents}
+                className="flex items-center gap-space-xs px-5 py-2.5 bg-primary hover:bg-primary-fixed-dim text-on-primary font-label-code-md text-label-code-md font-semibold rounded shadow-md transition-all mt-2 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <span className="material-symbols-outlined text-[20px]">psychology</span>
+                <span>Run Incident Root Cause Diagnostics</span>
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -396,12 +512,16 @@ export default function AIAnalysis() {
             <div className="md:col-span-6 xl:col-span-5 bg-surface-container p-space-md rounded flex flex-col justify-between shadow-md relative overflow-hidden">
               <div className="absolute -right-8 -top-8 w-32 h-32 bg-primary/10 rounded-full blur-2xl pointer-events-none"></div>
               <div>
-                <div className="flex items-center justify-between mb-space-xs">
+                <div className="flex items-center justify-between mb-space-xs gap-2 flex-wrap">
                   <span className="font-label-code-sm text-label-code-sm uppercase tracking-wider text-secondary font-semibold">
-                    Primary RCA Vector
+                    {hasMeasuredTelemetry ? 'Primary RCA Conclusion' : 'Alert-Derived RCA Hypothesis'}
                   </span>
-                  <span className="font-label-code-sm text-label-code-sm text-outline-variant">
-                    {isAI ? 'AI Neural Inference' : 'Deterministic Heuristic'}
+                  <span className={`font-label-code-sm text-[11px] px-1.5 py-0.5 rounded ${
+                    hasMeasuredTelemetry
+                      ? 'bg-tertiary/15 text-tertiary'
+                      : 'bg-[#f59e0b]/15 text-[#f59e0b]'
+                  }`}>
+                    {hasMeasuredTelemetry ? 'Measured Metric Corroboration' : 'Unverified by Live Metrics'}
                   </span>
                 </div>
                 <p className="font-body-lg text-body-lg text-on-surface font-bold leading-snug">
@@ -415,12 +535,14 @@ export default function AIAnalysis() {
                   <span className="text-on-surface font-semibold">{selectedIncident?.alertname || '—'}</span>
                 </div>
                 <div>
-                  <span className="text-outline">Target Pod:</span>{' '}
-                  <span className="text-secondary font-mono">{selectedIncident?.labels?.pod || selectedIncident?.labels?.instance || 'healops'}</span>
+                  <span className="text-outline">Target / Component:</span>{' '}
+                  <span className="text-secondary font-mono">
+                    {selectedIncident?.labels?.pod || selectedIncident?.labels?.component || selectedIncident?.labels?.instance || 'unspecified'}
+                  </span>
                 </div>
                 <div>
                   <span className="text-outline">Namespace:</span>{' '}
-                  <span className="text-on-surface">{selectedIncident?.labels?.namespace || 'healops'}</span>
+                  <span className="text-on-surface">{selectedIncident?.labels?.namespace || 'unspecified'}</span>
                 </div>
               </div>
             </div>
@@ -520,41 +642,56 @@ export default function AIAnalysis() {
                 </div>
               </div>
 
-              {/* 2. Correlated Telemetry Evidence */}
+              {/* 2. Correlated Telemetry & Alert Evidence */}
               <div className="bg-surface-container rounded p-space-md shadow-md flex flex-col">
-                <div className="flex items-center justify-between pb-space-sm mb-space-sm border-b border-outline-variant/20">
+                <div className="flex items-center justify-between pb-space-sm mb-space-sm border-b border-outline-variant/20 gap-2 flex-wrap">
                   <div className="flex items-center gap-space-xs">
                     <span className="material-symbols-outlined text-[18px] text-secondary">analytics</span>
                     <h3 className="font-headline-md text-headline-md text-on-surface font-semibold">
-                      Correlated Prometheus Signals
+                      {hasMeasuredTelemetry ? 'Measured Telemetry & Alert Evidence' : 'Alert Evidence & Telemetry Status'}
                     </h3>
                   </div>
                   <div className="flex items-center gap-space-xs">
-                    <span className="w-2 h-2 rounded-full bg-secondary"></span>
+                    <span className={`w-2 h-2 rounded-full ${hasMeasuredTelemetry ? 'bg-tertiary' : 'bg-outline'}`}></span>
                     <span className="font-label-code-sm text-label-code-sm text-on-surface-variant font-medium">
-                      {analysis.evidence?.metrics_status || 'Prometheus Telemetry'}
+                      {analysis.evidence?.metrics_status || (hasMeasuredTelemetry ? 'Prometheus Telemetry Recorded' : 'Prometheus Telemetry Unavailable')}
                     </span>
                   </div>
                 </div>
 
-                {/* Evidence Metrics List */}
-                <div className="bg-surface-container-lowest rounded p-space-md font-label-code-sm text-label-code-sm text-on-surface flex flex-col gap-2">
-                  {analysis.evidence?.corroborating_metrics && analysis.evidence.corroborating_metrics.length > 0 ? (
-                    analysis.evidence.corroborating_metrics.map((metricStr, idx) => (
-                      <div key={idx} className="flex items-center gap-2 p-1.5 rounded hover:bg-surface-container-low transition-colors">
-                        <span className="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
-                        <span className="text-on-surface font-mono">{metricStr}</span>
+                {/* Evidence Metrics vs Alert Context */}
+                <div className="bg-surface-container-lowest rounded p-space-md font-label-code-sm text-label-code-sm text-on-surface flex flex-col gap-3">
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[11px] text-outline uppercase font-semibold">
+                      Measured Infrastructure Facts (Prometheus)
+                    </span>
+                    {hasMeasuredTelemetry ? (
+                      <>
+                        {measuredMetricsList.map((metricStr, idx) => (
+                          <div key={`cm-${idx}`} className="flex items-center gap-2 p-1.5 rounded hover:bg-surface-container-low transition-colors">
+                            <span className="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
+                            <span className="text-on-surface font-mono">{metricStr}</span>
+                          </div>
+                        ))}
+                        {keyMetricsList.map((km, idx) => (
+                          <div key={`km-${idx}`} className="flex items-center gap-2 p-1.5 rounded hover:bg-surface-container-low transition-colors">
+                            <span className="material-symbols-outlined text-[16px] text-secondary">trending_up</span>
+                            <span className="text-on-surface font-mono">{km}</span>
+                          </div>
+                        ))}
+                      </>
+                    ) : (
+                      <div className="text-outline p-2 rounded bg-surface-container/50 italic">
+                        No measured infrastructure metrics recorded — Prometheus telemetry was unavailable or returned no samples during analysis.
                       </div>
-                    ))
-                  ) : (
-                    <div className="text-outline p-2 italic">
-                      No live metric corroborations available (Prometheus query API unreachable in this environment).
-                    </div>
-                  )}
+                    )}
+                  </div>
 
                   {analysis.evidence?.alert_trigger_context && analysis.evidence.alert_trigger_context.length > 0 && (
-                    <div className="mt-2 pt-2 border-t border-outline-variant/15 flex flex-col gap-1.5">
-                      <span className="text-[11px] text-outline uppercase font-semibold">Alert Notification Payload:</span>
+                    <div className="pt-2 border-t border-outline-variant/15 flex flex-col gap-1.5">
+                      <span className="text-[11px] text-[#f59e0b] uppercase font-semibold">
+                        Alert-Derived Context (Webhook Notification — Not Measured Telemetry)
+                      </span>
                       {analysis.evidence.alert_trigger_context.map((ctxStr, idx) => (
                         <div key={idx} className="flex items-start gap-2 text-on-surface-variant text-label-code-sm">
                           <span className="material-symbols-outlined text-[14px] text-primary mt-0.5">info</span>
@@ -563,13 +700,6 @@ export default function AIAnalysis() {
                       ))}
                     </div>
                   )}
-
-                  {analysis.evidence?.key_metrics && analysis.evidence.key_metrics.map((km, idx) => (
-                    <div key={idx} className="flex items-center gap-2 p-1.5 rounded hover:bg-surface-container-low transition-colors">
-                      <span className="material-symbols-outlined text-[16px] text-secondary">trending_up</span>
-                      <span className="text-on-surface font-mono">{km}</span>
-                    </div>
-                  ))}
                 </div>
               </div>
 
@@ -608,41 +738,85 @@ export default function AIAnalysis() {
             <div className="xl:col-span-5 flex flex-col gap-space-lg">
               {/* 1. Controlled Self-Healing & Remediation Engine (Phase 9D) */}
               <div className="bg-surface-container rounded p-space-md shadow-md flex flex-col border border-primary/20">
-                <div className="flex items-center justify-between pb-space-sm mb-space-sm border-b border-outline-variant/20">
+                <div className="flex items-center justify-between pb-space-sm mb-space-sm border-b border-outline-variant/20 gap-2">
                   <div className="flex items-center gap-space-xs">
                     <span className="material-symbols-outlined text-[20px] text-primary">healing</span>
                     <h3 className="font-headline-md text-headline-md text-on-surface font-semibold">
                       Self-Healing Remediation
                     </h3>
                   </div>
-                  <span className="px-2 py-0.5 rounded font-label-code-sm text-[11px] bg-primary/10 text-primary font-bold uppercase tracking-wider border border-primary/30">
-                    Phase 9D Engine
+                  <span className={`px-2 py-0.5 rounded font-label-code-sm text-[11px] font-bold uppercase tracking-wider border ${
+                    isK8sRemediationAvailable
+                      ? 'bg-primary/10 text-primary border-primary/30'
+                      : 'bg-surface-container-high text-outline border-outline-variant/30'
+                  }`}>
+                    {loadingSystemStatus ? 'Checking...' : isK8sRemediationAvailable ? 'Phase 9D Engine' : 'K8s Unavailable'}
                   </span>
                 </div>
 
                 <div className="flex flex-col gap-space-sm">
-                  {/* Remediation Target Details */}
-                  <div className="p-space-sm bg-surface-container-low rounded border border-outline-variant/15 flex flex-col gap-1.5 font-label-code-sm text-label-code-sm">
-                    <div className="flex items-center justify-between">
-                      <span className="text-outline">Allowed Action:</span>
-                      <span className="text-on-surface font-mono font-semibold">restart_deployment</span>
+                  {/* Remediation Target / Capability Details */}
+                  {isK8sRemediationAvailable ? (
+                    <div className="p-space-sm bg-surface-container-low rounded border border-outline-variant/15 flex flex-col gap-1.5 font-label-code-sm text-label-code-sm">
+                      <div className="flex items-center justify-between">
+                        <span className="text-outline">Allowed Action:</span>
+                        <span className="text-on-surface font-mono font-semibold">restart_deployment</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-outline">Target Workload:</span>
+                        <span className="text-secondary font-mono font-semibold">{remediationTarget}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-outline">Namespace:</span>
+                        <span className="text-on-surface font-mono">{remediationNamespace}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-outline">RBAC ServiceAccount:</span>
+                        <span className="text-tertiary font-mono">{remediationServiceAccount}</span>
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-outline">Target Workload:</span>
-                      <span className="text-secondary font-mono font-semibold">healops-backend</span>
+                  ) : (
+                    <div className="p-space-sm bg-surface-container-low rounded border border-outline-variant/15 flex flex-col gap-1.5 font-label-code-sm text-label-code-sm">
+                      <div className="flex items-center justify-between">
+                        <span className="text-outline">Cluster Connectivity:</span>
+                        <span className="text-outline font-mono font-semibold">
+                          {loadingSystemStatus ? 'Checking...' : 'Unavailable'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-outline">Hosting Mode:</span>
+                        <span className="text-secondary font-mono">
+                          {systemStatus?.environment === 'cloud'
+                            ? `Cloud (${systemStatus?.platform || 'hosted'})`
+                            : systemStatus?.environment === 'docker-compose'
+                            ? 'Docker Compose Local'
+                            : 'Unverified'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-outline">Engine Policy:</span>
+                        <span className="text-on-surface-variant font-mono">In-Cluster Kubernetes Only</span>
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-outline">Namespace:</span>
-                      <span className="text-on-surface font-mono">healops</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-outline">RBAC ServiceAccount:</span>
-                      <span className="text-tertiary font-mono">healops-remediation-sa</span>
-                    </div>
-                  </div>
+                  )}
 
                   {/* Status & Safeguard Notices */}
-                  {selectedIncident?.status === 'resolved' ? (
+                  {loadingSystemStatus ? (
+                    <div className="p-2.5 rounded bg-surface-container-high border border-outline-variant/20 flex items-center gap-2 text-on-surface-variant text-label-code-sm">
+                      <span className="material-symbols-outlined text-[18px] animate-spin">sync</span>
+                      <span>Verifying Kubernetes cluster remediation capability...</span>
+                    </div>
+                  ) : !isK8sRemediationAvailable ? (
+                    <div className="p-2.5 rounded bg-surface-container-high border border-outline-variant/30 flex items-start gap-2 text-on-surface-variant text-label-code-sm leading-relaxed">
+                      <span className="material-symbols-outlined text-[18px] text-outline mt-0.5 shrink-0">cloud_off</span>
+                      <span>
+                        {systemStatus?.remediation?.reason ||
+                          systemStatus?.kubernetes?.message ||
+                          'Kubernetes cluster connectivity is unavailable in this environment. '}
+                        Rolling restart execution is disabled until a verified Kubernetes cluster connection is active; human-approval checks, RBAC safeguards, and remediation audit APIs remain preserved.
+                      </span>
+                    </div>
+                  ) : selectedIncident?.status === 'resolved' ? (
                     <div className="p-2.5 rounded bg-surface-container-high border border-outline-variant/20 flex items-center gap-2 text-outline text-label-code-sm">
                       <span className="material-symbols-outlined text-[18px] text-tertiary">check_circle</span>
                       <span>Incident is resolved. Remediation execution is disabled.</span>
@@ -690,18 +864,38 @@ export default function AIAnalysis() {
                   {/* Primary Trigger Button */}
                   <button
                     className={`w-full py-2.5 px-4 rounded font-label-code-md text-label-code-md font-semibold flex items-center justify-center gap-2 transition-all shadow-sm ${
-                      selectedIncident?.status === 'resolved' || cooldownSeconds > 0 || remediating
+                      loadingSystemStatus ||
+                      !isK8sRemediationAvailable ||
+                      !hasValidSelectedIncident ||
+                      selectedIncident?.status === 'resolved' ||
+                      cooldownSeconds > 0 ||
+                      remediating
                         ? 'bg-surface-container-high text-outline cursor-not-allowed opacity-60'
                         : 'bg-primary text-on-primary hover:bg-primary/90 hover:shadow-primary/25 cursor-pointer'
                     }`}
                     onClick={handleInitiateRemediation}
-                    disabled={selectedIncident?.status === 'resolved' || cooldownSeconds > 0 || remediating}
+                    disabled={
+                      loadingSystemStatus ||
+                      !isK8sRemediationAvailable ||
+                      !hasValidSelectedIncident ||
+                      selectedIncident?.status === 'resolved' ||
+                      cooldownSeconds > 0 ||
+                      remediating
+                    }
                   >
                     <span className="material-symbols-outlined text-[18px]">
-                      {remediating ? 'sync' : 'restart_alt'}
+                      {remediating ? 'sync' : !isK8sRemediationAvailable ? 'cloud_off' : 'restart_alt'}
                     </span>
                     <span>
-                      {remediating ? 'Remediating...' : cooldownSeconds > 0 ? `Cooldown (${cooldownSeconds}s)` : 'Approve & Execute Remediation'}
+                      {loadingSystemStatus
+                        ? 'Checking Cluster Availability...'
+                        : !isK8sRemediationAvailable
+                        ? 'Remediation Unavailable (No K8s Cluster)'
+                        : remediating
+                        ? 'Remediating...'
+                        : cooldownSeconds > 0
+                        ? `Cooldown (${cooldownSeconds}s)`
+                        : 'Approve & Execute Remediation'}
                     </span>
                   </button>
                 </div>
@@ -776,8 +970,7 @@ export default function AIAnalysis() {
                   <span className="text-on-surface font-mono">#{analysis.id}</span>
                 </div>
                 <div className="pt-2 border-t border-outline-variant/15 text-[11px] text-on-surface-variant leading-normal">
-                  Root cause analysis evaluates Prometheus time-series telemetry and incident event timelines.
-                  Autonomous self-healing recommendations are executed with least-privilege RBAC safeguards.
+                  Root cause analysis evaluates Prometheus time-series telemetry when reachable and falls back to alert payloads and timeline events when Prometheus is unavailable. Kubernetes remediation execution requires an active cluster connection with least-privilege RBAC.
                 </div>
               </div>
             </div>
@@ -872,7 +1065,7 @@ export default function AIAnalysis() {
       )}
 
       {/* Human-in-the-Loop Confirmation Modal (Phase 9D) */}
-      {showConfirmModal && (
+      {showConfirmModal && isK8sRemediationAvailable && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-surface-container-low border border-outline-variant/30 rounded-lg max-w-lg w-full p-space-lg shadow-2xl flex flex-col gap-space-md animate-in fade-in zoom-in duration-150">
             {/* Modal Header */}
@@ -905,15 +1098,15 @@ export default function AIAnalysis() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-outline">Target Deployment:</span>
-                  <span className="text-secondary font-mono font-semibold">healops-backend</span>
+                  <span className="text-secondary font-mono font-semibold">{remediationTarget}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-outline">Target Namespace:</span>
-                  <span className="text-on-surface font-mono">healops</span>
+                  <span className="text-on-surface font-mono">{remediationNamespace}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-outline">RBAC Credentials:</span>
-                  <span className="text-tertiary font-mono">healops-remediation-sa</span>
+                  <span className="text-tertiary font-mono">{remediationServiceAccount}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-outline">Verification Method:</span>
@@ -938,7 +1131,7 @@ export default function AIAnalysis() {
                 />
                 <span className="font-label-code-sm text-label-code-sm text-on-surface font-medium leading-tight">
                   I explicitly authorize executing rolling restart for deployment{' '}
-                  <code className="text-secondary font-mono">healops-backend</code>.
+                  <code className="text-secondary font-mono">{remediationTarget}</code>.
                 </span>
               </label>
             </div>

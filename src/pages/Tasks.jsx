@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { tasksAPI } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -6,6 +6,7 @@ export default function Tasks() {
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const inFlightRef = useRef(false);
   
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -18,7 +19,9 @@ export default function Tasks() {
 
   const { user } = useAuth();
 
-  const fetchTasks = async () => {
+  const fetchTasks = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
       setLoading(true);
       const data = await tasksAPI.getAll();
@@ -27,13 +30,14 @@ export default function Tasks() {
     } catch (err) {
       setError(err.message || 'Failed to fetch tasks');
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchTasks();
-  }, []);
+  }, [fetchTasks]);
 
   const filteredTasks = tasks.filter(task => {
     const descText = task.description || task.desc || '';
@@ -104,7 +108,8 @@ export default function Tasks() {
         </div>
         <div className="flex items-center gap-space-sm self-start lg:self-center">
           <button 
-            className="flex items-center gap-space-xs px-space-md py-1.5 rounded bg-surface-container text-on-surface hover:bg-surface-container-high transition-all shadow-sm"
+            className="flex items-center gap-space-xs px-space-md py-1.5 rounded bg-surface-container text-on-surface hover:bg-surface-container-high transition-all shadow-sm disabled:opacity-60"
+            disabled={loading}
             onClick={fetchTasks}
           >
             <span className={`material-symbols-outlined text-[18px] text-secondary ${loading ? 'animate-spin' : ''}`}>refresh</span>

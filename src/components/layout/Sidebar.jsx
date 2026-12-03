@@ -1,69 +1,71 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { NavLink } from 'react-router-dom';
 import { incidentsAPI, systemAPI } from '../../services/api';
+import { useSmartPolling, INCIDENTS_UPDATED_EVENT } from '../../utils/polling';
+import { getEnvironmentDisplay } from '../../utils/environment';
 
 export default function Sidebar() {
   const [healthStatus, setHealthStatus] = useState({ backend: 'checking', db: 'checking' });
   const [firingCount, setFiringCount] = useState(null);
-  const [environment, setEnvironment] = useState('Detecting...');
+  const [systemStatus, setSystemStatus] = useState(null);
+  const [initialDone, setInitialDone] = useState(false);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
-    let isMounted = true;
-
-    const fetchHealthAndStats = async () => {
-      // 1. Check /ready via centralized API client
-      try {
-        const probe = await systemAPI.probeReady();
-        if (probe.ok) {
-          if (isMounted) {
-            setHealthStatus({
-              backend: probe.data?.status === 'ready' ? 'online' : 'degraded',
-              db: probe.data?.database === 'connected' ? 'connected' : 'disconnected'
-            });
-          }
-        } else {
-          if (isMounted) setHealthStatus({ backend: 'offline', db: 'unknown' });
-        }
-      } catch {
-        if (isMounted) setHealthStatus({ backend: 'offline', db: 'unknown' });
-      }
-
-      // 2. Fetch active incident count
-      try {
-        const stats = await incidentsAPI.getStats();
-        if (isMounted && stats?.by_status) {
-          setFiringCount(stats.by_status.firing ?? 0);
-        }
-      } catch {
-        // Leave previous count or null
-      }
-
-      // 3. Fetch system status for environment detection via centralized API client
-      try {
-        const sysData = await systemAPI.getStatus();
-        if (isMounted) {
-          const envLabel =
-            sysData.environment === 'kubernetes'
-              ? 'Kubernetes Cluster'
-              : sysData.environment === 'cloud'
-              ? 'Cloud Hosted'
-              : 'Docker Compose';
-          setEnvironment(envLabel);
-        }
-      } catch {
-        if (isMounted) {
-          setEnvironment(prev => (prev === 'Detecting...' ? 'Docker Compose' : prev));
-        }
-      }
-    };
-
-    fetchHealthAndStats();
-    const timer = setInterval(fetchHealthAndStats, 10000);
+    isMountedRef.current = true;
     return () => {
-      isMounted = false;
-      clearInterval(timer);
+      isMountedRef.current = false;
     };
   }, []);
+
+  const fetchHealthAndStats = useCallback(async () => {
+    const [probeRes, statsRes, sysRes] = await Promise.allSettled([
+      systemAPI.probeReady(),
+      incidentsAPI.getStats(),
+      systemAPI.getStatus(),
+    ]);
+
+    if (!isMountedRef.current) return;
+
+    if (probeRes.status === 'fulfilled' && probeRes.value?.ok) {
+      const probe = probeRes.value;
+      setHealthStatus({
+        backend: probe.data?.status === 'ready' ? 'online' : 'degraded',
+        db: probe.data?.database === 'connected' ? 'connected' : 'disconnected',
+      });
+    } else {
+      setHealthStatus({ backend: 'offline', db: 'unknown' });
+    }
+
+    if (statsRes.status === 'fulfilled' && statsRes.value?.by_status) {
+      setFiringCount(statsRes.value.by_status.firing ?? 0);
+    }
+
+    if (sysRes.status === 'fulfilled' && sysRes.value) {
+      setSystemStatus(sysRes.value);
+    } else {
+      setSystemStatus(null);
+    }
+
+    setInitialDone(true);
+  }, []);
+
+  const { triggerRefresh } = useSmartPolling({
+    callback: fetchHealthAndStats,
+    environment: initialDone ? (systemStatus?.environment || 'unavailable') : null,
+  });
+
+  useEffect(() => {
+    const handleIncidentsUpdated = () => {
+      triggerRefresh();
+    };
+    window.addEventListener(INCIDENTS_UPDATED_EVENT, handleIncidentsUpdated);
+    return () => {
+      window.removeEventListener(INCIDENTS_UPDATED_EVENT, handleIncidentsUpdated);
+    };
+  }, [triggerRefresh]);
+
+  const environment = !initialDone ? 'Detecting...' : getEnvironmentDisplay(systemStatus).sidebarLabel;
 
   const isHealthy = healthStatus.backend === 'online' && healthStatus.db === 'connected';
 

@@ -1,6 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { systemAPI } from '../services/api';
+import {
+  REFRESH_PREFERENCE_KEY,
+  getEffectiveRefreshIntervalSeconds,
+  notifyRefreshPreferenceChanged,
+} from '../utils/polling';
 
 export default function Settings() {
   const { user } = useAuth();
@@ -9,9 +14,9 @@ export default function Settings() {
   const [error, setError] = useState(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
-  // Client-persisted preferences
-  const [refreshInterval, setRefreshInterval] = useState(
-    localStorage.getItem('healops_refresh_interval') || '10'
+  // Client-persisted preferences (environment-aware default when unset)
+  const [refreshInterval, setRefreshInterval] = useState(() =>
+    localStorage.getItem(REFRESH_PREFERENCE_KEY) || String(getEffectiveRefreshIntervalSeconds(null))
   );
   const [pageSize, setPageSize] = useState(
     localStorage.getItem('healops_page_size') || '10'
@@ -26,6 +31,9 @@ export default function Settings() {
       setError(null);
       const data = await systemAPI.getStatus();
       setStatus(data);
+      if (!localStorage.getItem(REFRESH_PREFERENCE_KEY) && data?.environment) {
+        setRefreshInterval(String(getEffectiveRefreshIntervalSeconds(data.environment)));
+      }
     } catch (err) {
       console.error('Failed to retrieve system status:', err);
       setError('Unable to fetch live system status. Backend API may be unreachable.');
@@ -40,6 +48,9 @@ export default function Settings() {
 
   const handleSavePreference = (key, val) => {
     localStorage.setItem(key, val);
+    if (key === REFRESH_PREFERENCE_KEY) {
+      notifyRefreshPreferenceChanged();
+    }
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2500);
   };
@@ -60,7 +71,9 @@ export default function Settings() {
                 ? 'Kubernetes In-Cluster'
                 : status?.environment === 'cloud'
                 ? 'Cloud Hosted'
-                : 'Docker Compose Local'}
+                : status?.environment === 'docker-compose'
+                ? 'Docker Compose Local'
+                : 'Telemetry Unavailable'}
             </span>
           </div>
           <p className="font-body-md text-body-md text-on-surface-variant mt-1">
@@ -109,43 +122,51 @@ export default function Settings() {
                 {status?.environment === 'kubernetes'
                   ? 'Kubernetes (Minikube / Docker Desktop)'
                   : status?.environment === 'cloud'
-                  ? `Standalone Cloud (Vercel + ${status?.platform === 'vercel' ? 'Vercel Functions' : 'Cloud'} + Neon)`
-                  : 'Standalone Docker Compose'}
+                  ? `Standalone Cloud (${status?.platform === 'vercel' ? 'Vercel + Vercel Functions' : 'Cloud'} + Neon)`
+                  : status?.environment === 'docker-compose'
+                  ? 'Standalone Docker Compose'
+                  : 'Telemetry Unavailable'}
               </span>
             </div>
 
             <div className="py-2.5 flex items-center justify-between">
               <span className="text-on-surface-variant">Cluster Namespace</span>
               <span className="font-label-code-sm text-label-code-sm text-secondary font-mono">
-                {status?.kubernetes?.namespace || 'healops'}
+                {status?.kubernetes?.namespace || (status?.environment === 'cloud' ? 'none (cloud mode)' : 'N/A')}
               </span>
             </div>
 
             <div className="py-2.5 flex items-center justify-between">
               <span className="text-on-surface-variant">Backend Runtime</span>
               <span className="font-label-code-sm text-label-code-sm text-on-surface font-mono">
-                {status?.services?.backend?.node_version ? `Node.js ${status.services.backend.node_version}` : 'Node.js 20+'}
+                {status?.services?.backend?.node_version
+                  ? `Node.js ${status.services.backend.node_version}${status?.services?.backend?.framework ? ` (${status.services.backend.framework})` : ''}`
+                  : 'Unavailable'}
               </span>
             </div>
 
             <div className="py-2.5 flex items-center justify-between">
               <span className="text-on-surface-variant">HealOps Application Version</span>
               <span className="font-label-code-sm text-label-code-sm text-tertiary font-bold">
-                {status?.version ? `v${status.version}` : 'v1.0.0'} (Release)
+                {status?.version ? `v${status.version} (Release)` : 'Unavailable'}
               </span>
             </div>
 
             <div className="py-2.5 flex items-center justify-between">
-              <span className="text-on-surface-variant">Process Uptime</span>
+              <span className="text-on-surface-variant">Instance Uptime</span>
               <span className="font-label-code-sm text-label-code-sm text-on-surface">
-                {status?.services?.backend?.uptime_seconds ? `${Math.floor(status.services.backend.uptime_seconds / 60)} minutes` : 'Active'}
+                {typeof status?.services?.backend?.uptime_seconds === 'number'
+                  ? status.services.backend.uptime_seconds < 60
+                    ? `${status.services.backend.uptime_seconds} seconds`
+                    : `${Math.floor(status.services.backend.uptime_seconds / 60)} minutes`
+                  : 'Unavailable'}
               </span>
             </div>
 
             <div className="py-2.5 flex items-center justify-between">
               <span className="text-on-surface-variant">Heap Memory Allocated</span>
               <span className="font-label-code-sm text-label-code-sm text-on-surface font-mono">
-                {status?.services?.backend?.memory ? `${status.services.backend.memory.heap_used_mb} MB / ${status.services.backend.memory.heap_total_mb} MB` : '42 MB'}
+                {status?.services?.backend?.memory ? `${status.services.backend.memory.heap_used_mb} MB / ${status.services.backend.memory.heap_total_mb} MB` : 'N/A'}
               </span>
             </div>
           </div>
@@ -178,9 +199,15 @@ export default function Settings() {
               <div className="flex items-center gap-2.5">
                 <span className={`w-2.5 h-2.5 rounded-full ${status?.services?.database?.status === 'connected' ? 'bg-tertiary' : 'bg-error'}`}></span>
                 <div className="flex flex-col">
-                  <span className="font-label-code-sm text-label-code-sm font-semibold text-on-surface">PostgreSQL 15</span>
+                  <span className="font-label-code-sm text-label-code-sm font-semibold text-on-surface">
+                    {status?.environment === 'cloud' ? 'Neon PostgreSQL' : 'PostgreSQL 15'}
+                  </span>
                   <span className="font-label-code-sm text-[11px] text-outline">
-                    {status?.services?.database?.pool ? `Pool: ${status.services.database.pool.total} active • Latency: ${status.services.database.latency_ms || 2}ms` : 'Primary Storage'}
+                    {status?.services?.database?.pool
+                      ? `Pool: ${status.services.database.pool.total} total • Latency: ${
+                          typeof status.services.database.latency_ms === 'number' ? `${status.services.database.latency_ms}ms` : 'N/A'
+                        }`
+                      : 'Primary Storage'}
                   </span>
                 </div>
               </div>
@@ -300,10 +327,10 @@ export default function Settings() {
                 }}
                 className="h-8 px-3 rounded bg-surface-container text-on-surface font-label-code-sm text-label-code-sm border border-outline-variant/40 focus:outline-none"
               >
-                <option value="5">5 Seconds (Live)</option>
-                <option value="10">10 Seconds (Default)</option>
+                <option value="5">5 Seconds (High Frequency)</option>
+                <option value="10">10 Seconds (Local / K8s Default)</option>
                 <option value="30">30 Seconds</option>
-                <option value="60">60 Seconds</option>
+                <option value="60">60 Seconds (Cloud Default)</option>
               </select>
             </div>
 

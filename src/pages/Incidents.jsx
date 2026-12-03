@@ -1,13 +1,16 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { incidentsAPI } from '../services/api';
+import { incidentsAPI, systemAPI } from '../services/api';
+import { notifyIncidentsUpdated } from '../utils/polling';
 
 export default function Incidents() {
   const navigate = useNavigate();
   const [incidents, setIncidents] = useState([]);
   const [stats, setStats] = useState({ total: 0, by_status: {}, by_severity: {} });
+  const [systemStatus, setSystemStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const inFlightRef = useRef(false);
 
   // Filters & Pagination
   const [statusFilter, setStatusFilter] = useState('all');
@@ -22,16 +25,27 @@ export default function Incidents() {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [actionInProgress, setActionInProgress] = useState(false);
 
-  const fetchStats = async () => {
+  const fetchStats = useCallback(async () => {
     try {
       const data = await incidentsAPI.getStats();
       setStats(data);
     } catch (err) {
       console.error('Failed to load incident stats:', err);
     }
-  };
+  }, []);
+
+  const fetchSystemContext = useCallback(async () => {
+    try {
+      const data = await systemAPI.getStatus();
+      setSystemStatus(data);
+    } catch {
+      setSystemStatus(null);
+    }
+  }, []);
 
   const fetchIncidents = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
       setLoading(true);
       setError('');
@@ -47,6 +61,7 @@ export default function Incidents() {
     } catch (err) {
       setError(err.message || 'Failed to load incidents');
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   }, [page, statusFilter, severityFilter, search]);
@@ -54,7 +69,11 @@ export default function Incidents() {
   useEffect(() => {
     fetchStats();
     fetchIncidents();
-  }, [fetchIncidents]);
+  }, [fetchStats, fetchIncidents]);
+
+  useEffect(() => {
+    fetchSystemContext();
+  }, [fetchSystemContext]);
 
   const openDetailsModal = async (incidentId) => {
     try {
@@ -87,6 +106,7 @@ export default function Incidents() {
       }
 
       await fetchStats();
+      notifyIncidentsUpdated();
     } catch (err) {
       alert(err.message || `Failed to set incident status to ${newStatus}`);
     } finally {
@@ -127,6 +147,15 @@ export default function Incidents() {
     }
   };
 
+  const isK8sAvailable = Boolean(systemStatus?.kubernetes?.available);
+  const telemetryBadgeLabel = !systemStatus
+    ? 'Telemetry Status Unknown'
+    : isK8sAvailable
+    ? 'Live Cluster Telemetry'
+    : systemStatus.environment === 'cloud'
+    ? `Cloud Incident Feed (${systemStatus.platform === 'vercel' ? 'Vercel + Neon' : 'Cloud'} • No K8s)`
+    : 'Local Compose Feed (No K8s)';
+
   return (
     <div className="relative w-full flex flex-col gap-space-lg">
       {/* Background glow effects */}
@@ -141,7 +170,8 @@ export default function Incidents() {
               Alertmanager &amp; Incident Engine
             </span>
             <span className="font-label-code-sm text-label-code-sm text-on-surface-variant flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-tertiary"></span> Live Cluster Telemetry
+              <span className={`w-1.5 h-1.5 rounded-full ${isK8sAvailable ? 'bg-tertiary' : systemStatus ? 'bg-secondary' : 'bg-outline'}`}></span>
+              {telemetryBadgeLabel}
             </span>
             <span className="px-space-xs py-0.5 rounded font-label-code-sm text-label-code-sm bg-surface-container text-outline flex items-center gap-1 border border-outline-variant/30">
               <span className="material-symbols-outlined text-[13px] text-secondary">database</span> PostgreSQL Persistence
@@ -157,11 +187,12 @@ export default function Incidents() {
 
         <div className="flex items-center gap-space-sm self-start lg:self-center">
           <button
-            className="flex items-center gap-space-xs px-space-md py-1.5 rounded bg-surface-container text-on-surface hover:bg-surface-container-high transition-all shadow-sm"
-            onClick={() => { fetchStats(); fetchIncidents(); }}
+            className="flex items-center gap-space-xs px-space-md py-1.5 rounded bg-surface-container text-on-surface hover:bg-surface-container-high transition-all shadow-sm disabled:opacity-60"
+            disabled={loading}
+            onClick={() => { fetchStats(); fetchIncidents(); fetchSystemContext(); }}
           >
             <span className={`material-symbols-outlined text-[18px] text-secondary ${loading ? 'animate-spin' : ''}`}>refresh</span>
-            <span className="font-label-code-md text-label-code-md">Refresh Telemetry</span>
+            <span className="font-label-code-md text-label-code-md">Refresh Incidents</span>
           </button>
         </div>
       </div>
@@ -309,12 +340,20 @@ export default function Incidents() {
           </div>
         ) : incidents.length === 0 ? (
           <div className="flex flex-col items-center justify-center p-16 text-on-surface-variant text-center gap-2">
-            <span className="material-symbols-outlined text-[52px] text-outline">verified_user</span>
-            <p className="font-headline-sm font-semibold text-on-surface">No incidents found</p>
-            <p className="font-body-sm text-outline max-w-md">
+            <span className="material-symbols-outlined text-[52px] text-outline">
+              {isK8sAvailable ? 'verified_user' : 'inbox'}
+            </span>
+            <p className="font-headline-sm font-semibold text-on-surface">
+              {statusFilter !== 'all' || severityFilter !== 'all' || search
+                ? 'No matching incidents found'
+                : 'No incidents recorded'}
+            </p>
+            <p className="font-body-sm text-outline max-w-lg leading-relaxed">
               {statusFilter !== 'all' || severityFilter !== 'all' || search
                 ? 'No incidents match your current filters. Try resetting search or severity parameters.'
-                : 'All Kubernetes clusters and backend services are operational with zero active firing alerts.'}
+                : isK8sAvailable
+                ? 'Zero incidents are currently recorded in PostgreSQL for the connected Kubernetes cluster.'
+                : 'Zero incidents are currently recorded in PostgreSQL. An empty incident list only reflects webhook intake — Kubernetes cluster workloads and live Prometheus metrics are unavailable in this environment, so infrastructure health is not verified here.'}
             </p>
           </div>
         ) : (

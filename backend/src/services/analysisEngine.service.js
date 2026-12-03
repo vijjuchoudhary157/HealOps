@@ -75,6 +75,7 @@ INCIDENT DETAILS:
 - Timeline Events: ${JSON.stringify(evidenceContext.timeline || [])}
 
 COLLECTED TELEMETRY EVIDENCE:
+- Prometheus Reachable: ${Boolean(evidenceContext.prometheus?.reachable)}
 - Prometheus Target Health: ${JSON.stringify(evidenceContext.prometheus.metrics.targetHealth || {})}
 - Memory Working Set: ${JSON.stringify(evidenceContext.prometheus.metrics.containerMemoryWorkingSet || {})}
 - Memory Limit: ${JSON.stringify(evidenceContext.prometheus.metrics.containerMemoryLimit || {})}
@@ -83,6 +84,9 @@ COLLECTED TELEMETRY EVIDENCE:
 - HTTP Error Rate %: ${JSON.stringify(evidenceContext.prometheus.metrics.httpErrorRate || {})}
 - P95 Request Latency: ${JSON.stringify(evidenceContext.prometheus.metrics.p95Latency || {})}
 - Pod Restarts: ${JSON.stringify(evidenceContext.prometheus.metrics.podRestarts || {})}
+
+EVIDENCE HONESTY RULE:
+- When Prometheus Reachable is false or a metric value is unavailable/empty, do NOT claim numerical thresholds (e.g., ">10%", ">85%", ">25%", ">1.5s") as measured facts. Clearly state which statements are alert-derived hypotheses vs. measured metrics, and reflect missing telemetry in confidence.
 
 REQUIRED JSON FORMAT (respond with ONLY this JSON and no other text or backticks):
 {
@@ -213,16 +217,17 @@ function generateRuleBasedAnalysis(incident, evidenceContext) {
         if (memWsVal) corroborating_metrics.push(`Working set: ${(parseFloat(memWsVal) / 1024 / 1024).toFixed(1)} MiB`);
         if (memLimitVal) corroborating_metrics.push(`Memory limit: ${(parseFloat(memLimitVal) / 1024 / 1024).toFixed(1)} MiB`);
         confidence = memPct > 80 ? 'high (96%)' : 'medium (82%)';
+        probable_root_cause = `Measured container memory working set at ${memPct}% of cgroup limit in pod ${targetPod}`;
+        explanation = `Measured Prometheus metrics for container '${targetContainer}' in pod '${targetPod}' show container memory working set at ${memPct}% of its cgroup limit. Elevated working set memory increases the risk of Linux kernel OOM termination (SIGKILL, exit code 137) if saturation continues.`;
       } else if (promReachable) {
         confidence = 'medium (65%)';
+        probable_root_cause = `Reported container memory pressure hypothesis in pod ${targetPod} (utilization % unmeasured)`;
+        explanation = `Alert '${alertname}' indicates potential memory pressure in container '${targetContainer}' (pod '${targetPod}'). Prometheus was reachable, but matching container memory utilization series returned no samples; sustained memory saturation near cgroup limits can trigger kernel OOM termination (exit code 137).`;
       } else {
         confidence = 'low (40%)';
+        probable_root_cause = `Alert-derived hypothesis: potential container memory pressure in pod ${targetPod} (utilization unmeasured)`;
+        explanation = `Alert '${alertname}' was received via webhook notification for container '${targetContainer}' in pod '${targetPod}'. Live container working-set memory and cgroup limits could not be measured because Prometheus is unavailable. If genuine memory saturation is occurring in Kubernetes, containers risk kernel OOM termination (exit code 137).`;
       }
-
-      probable_root_cause = `Container memory working set approaching cgroup limit in pod ${targetPod}`;
-      explanation = `The container '${targetContainer}' in pod '${targetPod}' has experienced elevated memory allocation. ` +
-        `When container memory working set exceeds 85% of its allocated cgroup limit, the Linux kernel OOM-killer (Out of Memory) ` +
-        `is at imminent risk of terminating the container process with SIGKILL (exit code 137), leading to service downtime.`;
 
       recommended_actions = [
         {
@@ -250,18 +255,20 @@ function generateRuleBasedAnalysis(incident, evidenceContext) {
     case 'HighCPUThrottling': {
       const throttledVal = promMetrics.cpuThrottlingPercent?.value;
       if (promReachable && throttledVal !== null && throttledVal !== undefined) {
-        corroborating_metrics.push(`CFS CPU Throttling rate: ${parseFloat(throttledVal).toFixed(1)}%`);
+        const throttledPct = parseFloat(throttledVal).toFixed(1);
+        corroborating_metrics.push(`CFS CPU Throttling rate: ${throttledPct}%`);
         confidence = 'high (90%)';
+        probable_root_cause = `Measured CFS CPU quota throttling (${throttledPct}%) on pod ${targetPod}`;
+        explanation = `Measured Prometheus metrics show container '${targetContainer}' in pod '${targetPod}' experienced ${throttledPct}% CFS CPU quota throttling. Exhausting CFS quota within a 100ms period introduces artificial latency spikes and queuing delays.`;
       } else if (promReachable) {
         confidence = 'medium (65%)';
+        probable_root_cause = `Reported CPU throttling hypothesis on pod ${targetPod} (throttling % unmeasured)`;
+        explanation = `Alert '${alertname}' was triggered for container '${targetContainer}' in pod '${targetPod}'. Prometheus returned no CFS throttling samples for this target; if CPU quota exhaustion is occurring, request queuing and latency spikes may follow.`;
       } else {
         confidence = 'low (40%)';
+        probable_root_cause = `Alert-derived hypothesis: potential CFS CPU throttling on pod ${targetPod} (rate unmeasured)`;
+        explanation = `Alert '${alertname}' was received via webhook notification for container '${targetContainer}' in pod '${targetPod}'. Actual CFS CPU throttling percentage was not measured because Prometheus is unavailable.`;
       }
-
-      probable_root_cause = `Aggressive CFS CPU quota throttling exceeding 25% on pod ${targetPod}`;
-      explanation = `The container '${targetContainer}' in pod '${targetPod}' is exhausting its CFS CPU quota periods. ` +
-        `Linux Completely Fair Scheduler throttles processing once the quota is reached within a 100ms window, resulting in ` +
-        `artificial latency spikes, queuing delays, and degraded application throughput.`;
 
       recommended_actions = [
         {
@@ -288,16 +295,17 @@ function generateRuleBasedAnalysis(incident, evidenceContext) {
         corroborating_metrics.push(`Prometheus target up{job="healops-backend"}: ${targetUp}`);
         if (restarts) corroborating_metrics.push(`Pod container restarts total: ${restarts}`);
         confidence = 'high (98%)';
+        probable_root_cause = `Backend process termination, crash, or unreachable service endpoint (up=${targetUp})`;
+        explanation = `Measured Prometheus target scrape telemetry reports up{job="healops-backend"}=${targetUp}. This indicates process crash/termination, failed readiness probes, or network reachability disruption.`;
       } else if (promReachable) {
         confidence = 'medium (65%)';
+        probable_root_cause = `Reported backend unavailability hypothesis (scrape status unmeasured)`;
+        explanation = `Alert '${alertname}' was triggered, though Prometheus returned no active target scrape sample for the backend service. Typical causes include process termination, failed readiness probes, or cluster network disruption.`;
       } else {
         confidence = 'low (40%)';
+        probable_root_cause = `Alert-derived hypothesis: potential backend unavailability on ${targetComponent} (scrape status unmeasured)`;
+        explanation = `Alert '${alertname}' was received via webhook notification. Live Prometheus target health (up metric) and pod restart counts could not be measured because Prometheus is unavailable. If the backend experienced downtime, inspect process logs, readiness checks, and database connectivity.`;
       }
-
-      probable_root_cause = `Backend process termination, crash, or unreachable service endpoint`;
-      explanation = `Prometheus has detected that the HealOps backend target is down (up == 0) or completely missing ` +
-        `from service discovery for more than 1 minute. This indicates either an uncaught fatal exception, container termination, ` +
-        `failed readiness probes, or cluster network reachability partition.`;
 
       recommended_actions = [
         {
@@ -327,18 +335,21 @@ function generateRuleBasedAnalysis(incident, evidenceContext) {
       const reqRate = promMetrics.httpRequestRate?.value;
 
       if (promReachable && errorRate !== null && errorRate !== undefined) {
-        corroborating_metrics.push(`HTTP 5xx Error Rate: ${parseFloat(errorRate).toFixed(2)}%`);
+        const errPct = parseFloat(errorRate).toFixed(2);
+        corroborating_metrics.push(`HTTP 5xx Error Rate: ${errPct}%`);
         if (reqRate) corroborating_metrics.push(`Total request throughput: ${parseFloat(reqRate).toFixed(2)} req/s`);
         confidence = 'high (92%)';
+        probable_root_cause = `Measured HTTP 5xx server error rate of ${errPct}% on component ${targetComponent}`;
+        explanation = `Measured Prometheus HTTP metrics show the backend service generating ${errPct}% 5xx server error responses. Elevated 5xx responses typically stem from database connection failures, unhandled exceptions, or downstream dependency errors.`;
       } else if (promReachable) {
         confidence = 'medium (65%)';
+        probable_root_cause = `Reported HTTP 5xx error hypothesis on ${targetComponent} (error rate unmeasured)`;
+        explanation = `Alert '${alertname}' was triggered for component '${targetComponent}', but live HTTP 5xx error rate series returned no samples from Prometheus. Potential causes include unhandled application exceptions, database errors, or downstream dependency timeouts.`;
       } else {
         confidence = 'low (40%)';
+        probable_root_cause = `Alert-derived hypothesis: potential elevated HTTP 5xx error rate on ${targetComponent} (rate unmeasured)`;
+        explanation = `Alert '${alertname}' was received via webhook notification for component '${targetComponent}'. Live HTTP request throughput and 5xx error percentages were NOT measured because Prometheus telemetry is unavailable in this environment. Common causes when 5xx spikes occur include database query errors, unhandled exceptions, or upstream timeouts.`;
       }
-
-      probable_root_cause = `Elevated HTTP 5xx server responses exceeding 10% error threshold`;
-      explanation = `The backend service is generating internal server errors (HTTP 500/503) for incoming client requests. ` +
-        `This typically stems from database query connection drops, unhandled Promise rejections, or downstream dependency failures.`;
 
       recommended_actions = [
         {
@@ -360,17 +371,20 @@ function generateRuleBasedAnalysis(incident, evidenceContext) {
     case 'HighAPILatency': {
       const p95 = promMetrics.p95Latency?.value;
       if (promReachable && p95 !== null && p95 !== undefined) {
-        corroborating_metrics.push(`P95 request latency: ${parseFloat(p95).toFixed(3)}s`);
+        const p95Sec = parseFloat(p95).toFixed(3);
+        corroborating_metrics.push(`P95 request latency: ${p95Sec}s`);
         confidence = 'high (89%)';
+        probable_root_cause = `Measured P95 API request latency of ${p95Sec}s on ${targetComponent}`;
+        explanation = `Measured Prometheus histogram metrics report P95 API latency at ${p95Sec}s. Sustained latency spikes indicate slow database queries, missing indexes, external dependency delays, or CPU scheduling contention.`;
       } else if (promReachable) {
         confidence = 'medium (65%)';
+        probable_root_cause = `Reported API latency hypothesis on ${targetComponent} (P95 unmeasured)`;
+        explanation = `Alert '${alertname}' was triggered, though Prometheus returned no P95 latency histogram samples. Potential causes include slow SQL queries, database lock contention, or CPU saturation.`;
       } else {
         confidence = 'low (40%)';
+        probable_root_cause = `Alert-derived hypothesis: potential elevated API latency on ${targetComponent} (P95 unmeasured)`;
+        explanation = `Alert '${alertname}' was received via webhook notification for '${targetComponent}'. Actual P95 response latency was NOT measured because Prometheus telemetry is unavailable in this environment.`;
       }
-
-      probable_root_cause = `P95 API request latency exceeding 1.5-second service level objective`;
-      explanation = `95% of incoming user requests are experiencing severe response delays (> 1.5s). ` +
-        `This degrades user experience and indicates query execution bottlenecks, unindexed database tables, or CPU scheduling starvation.`;
 
       recommended_actions = [
         {
@@ -398,15 +412,17 @@ function generateRuleBasedAnalysis(incident, evidenceContext) {
         if (restarts) corroborating_metrics.push(`Container restart count: ${restarts}`);
         if (phase) corroborating_metrics.push(`Pod status phase: ${phase}`);
         confidence = 'high (94%)';
+        probable_root_cause = `Pod ${targetPod} measured in degraded restart/phase state`;
+        explanation = `Measured Kubernetes pod telemetry from Prometheus indicates pod '${targetPod}' recorded container restarts or a degraded status phase. Common causes include startup exceptions, missing secrets/environment variables, or failed health probes.`;
       } else if (promReachable) {
         confidence = 'medium (65%)';
+        probable_root_cause = `Reported pod instability hypothesis for ${targetPod} (restarts unmeasured)`;
+        explanation = `Alert '${alertname}' reported pod instability for '${targetPod}', though Prometheus returned no restart or phase samples. Common causes include crash-on-boot exceptions, missing configuration, or failed probes.`;
       } else {
         confidence = 'low (40%)';
+        probable_root_cause = `Alert-derived hypothesis: potential crash-loop or unavailability on pod ${targetPod} (unmeasured)`;
+        explanation = `Alert '${alertname}' was received via webhook notification referencing pod '${targetPod}'. Live pod phase and container restart counts were NOT measured because Prometheus telemetry is unavailable.`;
       }
-
-      probable_root_cause = `Pod in namespace healops failing to maintain ready status or crashlooping`;
-      explanation = `Kubernetes pod '${targetPod}' is restarting repeatedly or stuck in a non-Running phase (Pending/Failed). ` +
-        `Common causes include invalid entrypoint arguments, missing environment variables/secrets, or repeated panic on boot.`;
 
       recommended_actions = [
         {
@@ -426,9 +442,17 @@ function generateRuleBasedAnalysis(incident, evidenceContext) {
     }
 
     default: {
-      probable_root_cause = `Triggered alert condition: ${incident.summary || alertname}`;
-      explanation = incident.description ||
-        `Alert '${alertname}' triggered with severity '${incident.severity}'. Telemetry signals indicate abnormal operational state.`;
+      if (promReachable) {
+        confidence = 'medium (75%)';
+        probable_root_cause = `Triggered alert hypothesis: ${incident.summary || alertname}`;
+        explanation = incident.description ||
+          `Alert '${alertname}' triggered with severity '${incident.severity}'. Prometheus was reachable, though no alert-specific rule template matched this alert name.`;
+      } else {
+        confidence = 'low (40%)';
+        probable_root_cause = `Alert-derived hypothesis: ${incident.summary || alertname} (metrics unmeasured)`;
+        explanation = incident.description ||
+          `Alert '${alertname}' was received via webhook with severity '${incident.severity}'. No live cluster metrics were measured because Prometheus is unavailable.`;
+      }
 
       recommended_actions = [
         {
@@ -444,18 +468,18 @@ function generateRuleBasedAnalysis(incident, evidenceContext) {
           description: 'Review alert threshold configuration in prometheus-rules ConfigMap.'
         }
       ];
-
-      confidence = promReachable ? 'medium (75%)' : 'low (40%)';
       break;
     }
   }
 
   // If Prometheus is not reachable, append clear note to explanation
   if (!promReachable) {
-    explanation += `\n\n[Telemetry Note]: Prometheus query API was unavailable during analysis in this environment. This diagnosis is based solely on the alert notification payload and timeline events; live metric corroboration could not be performed.`;
+    explanation += `\n\n[Telemetry Note]: Prometheus query API was unavailable during analysis in this environment. This diagnosis is an alert-derived hypothesis based solely on the notification payload and timeline events; live metric corroboration could not be performed.`;
   }
 
   evidence.corroborating_metrics = corroborating_metrics;
+  evidence.telemetry_available = promReachable;
+  evidence.evidence_classification = corroborating_metrics.length > 0 ? 'measured_prometheus_telemetry' : 'alert_payload_only';
 
   return {
     analysis_type: 'rule-based',
