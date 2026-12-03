@@ -75,8 +75,14 @@ export default function Header() {
         </div>
         <span className="hidden sm:inline-block px-space-xs py-0.5 rounded font-label-code-sm text-label-code-sm bg-secondary-container/30 text-secondary flex-shrink-0 font-semibold tracking-wide">{envDisplay.badge}</span>
         <div className="hidden xl:inline-flex items-center gap-1.5 px-space-sm py-0.5 rounded font-label-code-sm text-label-code-sm bg-surface-container border border-outline-variant/40 text-on-surface-variant flex-shrink-0">
-          <span className="w-1.5 h-1.5 rounded-full bg-secondary"></span>
-          <span>Live Backend Connected</span>
+          <span className={`w-1.5 h-1.5 rounded-full ${statusError ? 'bg-error' : envType ? 'bg-tertiary' : 'bg-secondary'}`}></span>
+          <span>
+            {statusError
+              ? 'Backend Unreachable'
+              : envType
+              ? 'Live Backend Connected'
+              : 'Connecting...'}
+          </span>
         </div>
         <div className="hidden 2xl:flex items-center gap-2 px-space-sm py-1 rounded bg-tertiary-container/20 shadow-[0_0_8px_1px_rgba(78,222,163,0.15)] flex-shrink-0">
           <span className="relative flex h-2 w-2">

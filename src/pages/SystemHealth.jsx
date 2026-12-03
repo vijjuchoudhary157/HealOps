@@ -359,7 +359,11 @@ export default function SystemHealth() {
                 <div>
                   <div className="font-label-code-md text-label-code-md text-on-surface font-semibold">Frontend UI</div>
                   <span className="font-label-code-sm text-label-code-sm text-outline">
-                    {isCloud ? 'Vercel Static Edge CDN' : 'Nginx 1.25 (Port 8080)'}
+                    {isCloud
+                      ? 'Vercel Static Edge CDN'
+                      : isK8s
+                      ? 'Nginx Ingress / Port 80 (Service 30080)'
+                      : 'Nginx Proxy (Port 8080)'}
                   </span>
                 </div>
               </div>
@@ -379,7 +383,11 @@ export default function SystemHealth() {
                 <div>
                   <div className="font-label-code-md text-label-code-md text-on-surface font-semibold">Backend API Gateway</div>
                   <span className="font-label-code-sm text-label-code-sm text-outline">
-                    {isCloud ? `${cloudProvider} (${status?.services?.backend?.node_version || 'Node LTS'})` : 'Express (Port 5000)'}
+                    {isCloud
+                      ? `${cloudProvider} (${status?.services?.backend?.node_version || 'Node LTS'})`
+                      : isK8s
+                      ? `Kubernetes Pod (${status?.services?.backend?.framework || 'Express'} • Port 5000)`
+                      : 'Express (Port 5000)'}
                   </span>
                 </div>
               </div>
@@ -444,11 +452,14 @@ export default function SystemHealth() {
                 Deployment: {status?.kubernetes?.deployment?.name || 'healops-backend'}
               </span>
               <span className="px-2 py-0.5 rounded bg-tertiary-container/30 text-tertiary font-label-code-sm text-label-code-sm font-bold">
-                {status?.kubernetes?.deployment?.readyReplicas || 0} / {status?.kubernetes?.deployment?.replicas || 0} Replicas Ready
+                {status?.kubernetes?.deployment?.readyReplicas ?? 0} / {status?.kubernetes?.deployment?.replicas ?? 0} Replicas Ready
               </span>
             </div>
             <p className="font-body-sm text-body-sm text-on-surface-variant">
-              In-cluster ServiceAccount <code className="text-secondary font-mono">healops-remediation-sa</code> is authorized to inspect and restart this deployment.
+              In-cluster ServiceAccount <code className="text-secondary font-mono">healops-remediation-sa</code> is authorized to inspect and restart this deployment
+              {typeof status?.kubernetes?.deployment?.updatedReplicas === 'number'
+                ? ` (${status.kubernetes.deployment.updatedReplicas} updated, ${status.kubernetes.deployment.availableReplicas ?? 0} available)`
+                : ''}.
             </p>
           </div>
         ) : isCloud ? (

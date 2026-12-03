@@ -120,7 +120,7 @@ export default function Settings() {
               <span className="text-on-surface-variant">Execution Mode</span>
               <span className="font-label-code-sm text-label-code-sm text-on-surface font-bold">
                 {status?.environment === 'kubernetes'
-                  ? 'Kubernetes (Minikube / Docker Desktop)'
+                  ? 'Kubernetes In-Cluster (Docker Desktop)'
                   : status?.environment === 'cloud'
                   ? `Standalone Cloud (${status?.platform === 'vercel' ? 'Vercel + Vercel Functions' : 'Cloud'} + Neon)`
                   : status?.environment === 'docker-compose'

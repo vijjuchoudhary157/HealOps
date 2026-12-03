@@ -5,6 +5,50 @@ const ALLOWED_ACTIONS = ['restart_deployment'];
 const ALLOWED_TARGETS = ['healops-backend'];
 const ALLOWED_NAMESPACES = ['healops'];
 const COOLDOWN_SECONDS = 180; // 3-minute cooldown between successful restarts
+const activeRemediationPromises = new Set();
+
+function waitForActiveRemediations(maxWaitMs = 25000) {
+  if (activeRemediationPromises.size === 0) return Promise.resolve();
+  return Promise.race([
+    Promise.allSettled(Array.from(activeRemediationPromises)),
+    new Promise(resolve => setTimeout(resolve, maxWaitMs))
+  ]);
+}
+
+/**
+ * Recover stale 'pending'/'executing' remediations interrupted by an unclean pod termination,
+ * preventing permanent unique-index deadlock on future remediations.
+ */
+async function reconcileInterruptedRemediations(staleAfterSeconds = 180) {
+  try {
+    const staleRes = await pool.query(
+      `UPDATE incident_remediations
+       SET status = 'recovery_unverified',
+           execution_completed_at = COALESCE(execution_completed_at, NOW()),
+           error_details = COALESCE(error_details, 'Backend pod terminated before rollout verification finished'),
+           updated_at = CURRENT_TIMESTAMP
+       WHERE status IN ('pending', 'executing')
+         AND COALESCE(execution_started_at, created_at) < NOW() - ($1 || ' seconds')::INTERVAL
+       RETURNING id, incident_id, target_deployment`,
+      [staleAfterSeconds]
+    );
+    for (const row of staleRes.rows) {
+      await pool.query(
+        `INSERT INTO incident_events (incident_id, event_type, summary, details)
+         VALUES ($1, 'remediation_recovery_failed', $2, $3)`,
+        [
+          row.incident_id,
+          `Previous remediation #${row.id} for '${row.target_deployment}' was interrupted during pod replacement and marked recovery_unverified on startup`,
+          JSON.stringify({ remediation_id: row.id, reconciled_on_startup: true })
+        ]
+      ).catch(() => {});
+    }
+    return staleRes.rows.length;
+  } catch (err) {
+    console.warn('[Remediation] Startup reconciliation skipped:', err.message);
+    return 0;
+  }
+}
 
 /**
  * Validate whether an action and target deployment are eligible for remediation
@@ -219,121 +263,152 @@ async function executeRemediation({
     };
   }
 
-  // 7. Execute Rolling Restart via Kubernetes Strategic Merge Patch
-  let restartResult;
-  try {
-    restartResult = await k8sClient.restartDeployment(namespace, target);
-  } catch (err) {
-    const completedAt = new Date().toISOString();
-    const errorMsg = `Kubernetes patch failed: ${err.message}`;
+  const runPromise = (async () => {
+    // 7. Execute Rolling Restart via Kubernetes Strategic Merge Patch
+    let restartResult;
+    try {
+      restartResult = await k8sClient.restartDeployment(namespace, target);
+    } catch (err) {
+      const completedAt = new Date().toISOString();
+      const errorMsg = `Kubernetes patch failed: ${err.message}`;
+
+      const updateRes = await pool.query(
+        `UPDATE incident_remediations
+         SET status = 'failed',
+             execution_completed_at = $1,
+             error_details = $2,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $3
+         RETURNING *`,
+        [completedAt, errorMsg, remediationRecord.id]
+      );
+      remediationRecord = updateRes.rows[0];
+
+      await pool.query(
+        `INSERT INTO incident_events (incident_id, event_type, summary, details)
+         VALUES ($1, $2, $3, $4)`,
+        [
+          incidentId,
+          'remediation_failed',
+          `Remediation failed: ${errorMsg}`,
+          JSON.stringify({ remediation_id: remediationRecord.id, error: errorMsg })
+        ]
+      );
+
+      return {
+        status: 'failed',
+        error: errorMsg,
+        remediation: remediationRecord
+      };
+    }
+
+    const targetGeneration = restartResult?.deployment?.metadata?.generation || null;
+
+    // Persist intermediate patch checkpoint immediately so audit trail survives unexpected restarts
+    await pool.query(
+      `UPDATE incident_remediations
+       SET result_details = $1,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $2`,
+      [
+        JSON.stringify({
+          restarted_at: restartResult.restartedAt,
+          target_generation: targetGeneration,
+          phase: 'rollout_requested'
+        }),
+        remediationRecord.id
+      ]
+    ).catch(() => {});
+
+    // 8. Poll Deployment Rollout Status until new ReplicaSet replaces old replicas
+    const rolloutResult = await k8sClient.pollDeploymentRollout(namespace, target, 60000, 2000, {
+      minGeneration: targetGeneration
+    });
+
+    // 9. Verify Backend Service Recovery via Readiness Probe
+    const readinessUrl = process.env.BACKEND_READINESS_URL ||
+      (process.env.KUBERNETES_SERVICE_HOST
+        ? 'http://healops-backend.healops.svc.cluster.local:5000/ready'
+        : 'http://localhost:5000/ready');
+
+    const probeResult = await k8sClient.verifyReadinessProbe(readinessUrl, 45000);
+
+    // 10. Evaluate Recovery Outcome
+    const executionCompletedAt = new Date().toISOString();
+    let finalStatus;
+    let summaryText;
+
+    if (rolloutResult.completed && probeResult.verified) {
+      finalStatus = 'succeeded';
+      summaryText = `Remediation succeeded: deployment '${target}' restarted and verified healthy via ${readinessUrl} probe (${probeResult.latencyMs}ms)`;
+    } else if (!probeResult.verified) {
+      finalStatus = 'recovery_unverified';
+      summaryText = `Remediation restart initiated, but backend recovery could not be verified: ${probeResult.error || 'Readiness timeout'}`;
+    } else {
+      finalStatus = 'failed';
+      summaryText = `Remediation rollout failed: ${rolloutResult.error || 'Rollout timeout'}`;
+    }
+
+    const resultDetails = {
+      restarted_at: restartResult.restartedAt,
+      target_generation: targetGeneration,
+      phase: 'completed',
+      rollout: rolloutResult,
+      readiness_url: readinessUrl
+    };
 
     const updateRes = await pool.query(
       `UPDATE incident_remediations
-       SET status = 'failed',
-           execution_completed_at = $1,
-           error_details = $2,
+       SET status = $1,
+           execution_completed_at = $2,
+           result_details = $3,
+           error_details = $4,
+           recovery_verification = $5,
+           recovery_verified = $6,
            updated_at = CURRENT_TIMESTAMP
-       WHERE id = $3
+       WHERE id = $7
        RETURNING *`,
-      [completedAt, errorMsg, remediationRecord.id]
+      [
+        finalStatus,
+        executionCompletedAt,
+        JSON.stringify(resultDetails),
+        finalStatus !== 'succeeded' ? (probeResult.error || rolloutResult.error) : null,
+        JSON.stringify(probeResult),
+        probeResult.verified === true,
+        remediationRecord.id
+      ]
     );
-    remediationRecord = updateRes.rows[0];
+    remediationRecord = formatRemediation(updateRes.rows[0]);
 
+    // 11. Log final timeline event
     await pool.query(
       `INSERT INTO incident_events (incident_id, event_type, summary, details)
        VALUES ($1, $2, $3, $4)`,
       [
         incidentId,
-        'remediation_failed',
-        `Remediation failed: ${errorMsg}`,
-        JSON.stringify({ remediation_id: remediationRecord.id, error: errorMsg })
+        finalStatus === 'succeeded' ? 'remediation_completed' : 'remediation_recovery_failed',
+        summaryText,
+        JSON.stringify({
+          remediation_id: remediationRecord.id,
+          status: finalStatus,
+          probe: probeResult,
+          rollout: rolloutResult
+        })
       ]
     );
 
     return {
-      status: 'failed',
-      error: errorMsg,
+      status: finalStatus,
       remediation: remediationRecord
     };
+  })();
+
+  activeRemediationPromises.add(runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    activeRemediationPromises.delete(runPromise);
   }
-
-  // 8. Poll Deployment Rollout Status
-  const rolloutResult = await k8sClient.pollDeploymentRollout(namespace, target, 45000);
-
-  // 9. Verify Backend Service Recovery via Readiness Probe
-  const readinessUrl = process.env.BACKEND_READINESS_URL ||
-    (process.env.KUBERNETES_SERVICE_HOST
-      ? 'http://healops-backend.healops.svc.cluster.local:5000/ready'
-      : 'http://localhost:5000/ready');
-
-  const probeResult = await k8sClient.verifyReadinessProbe(readinessUrl, 45000);
-
-  // 10. Evaluate Recovery Outcome
-  const executionCompletedAt = new Date().toISOString();
-  let finalStatus;
-  let summaryText;
-
-  if (rolloutResult.completed && probeResult.verified) {
-    finalStatus = 'succeeded';
-    summaryText = `Remediation succeeded: deployment '${target}' restarted and verified healthy via ${readinessUrl} probe (${probeResult.latencyMs}ms)`;
-  } else if (!probeResult.verified) {
-    finalStatus = 'recovery_unverified';
-    summaryText = `Remediation restart initiated, but backend recovery could not be verified: ${probeResult.error || 'Readiness timeout'}`;
-  } else {
-    finalStatus = 'failed';
-    summaryText = `Remediation rollout failed: ${rolloutResult.error || 'Rollout timeout'}`;
-  }
-
-  const resultDetails = {
-    restarted_at: restartResult.restartedAt,
-    rollout: rolloutResult,
-    readiness_url: readinessUrl
-  };
-
-  const updateRes = await pool.query(
-    `UPDATE incident_remediations
-     SET status = $1,
-         execution_completed_at = $2,
-         result_details = $3,
-         error_details = $4,
-         recovery_verification = $5,
-         recovery_verified = $6,
-         updated_at = CURRENT_TIMESTAMP
-     WHERE id = $7
-     RETURNING *`,
-    [
-      finalStatus,
-      executionCompletedAt,
-      JSON.stringify(resultDetails),
-      finalStatus !== 'succeeded' ? (probeResult.error || rolloutResult.error) : null,
-      JSON.stringify(probeResult),
-      probeResult.verified === true,
-      remediationRecord.id
-    ]
-  );
-  remediationRecord = formatRemediation(updateRes.rows[0]);
-
-  // 11. Log final timeline event
-  await pool.query(
-    `INSERT INTO incident_events (incident_id, event_type, summary, details)
-     VALUES ($1, $2, $3, $4)`,
-    [
-      incidentId,
-      finalStatus === 'succeeded' ? 'remediation_completed' : 'remediation_recovery_failed',
-      summaryText,
-      JSON.stringify({
-        remediation_id: remediationRecord.id,
-        status: finalStatus,
-        probe: probeResult,
-        rollout: rolloutResult
-      })
-    ]
-  );
-
-  return {
-    status: finalStatus,
-    remediation: remediationRecord
-  };
 }
 
 /**
@@ -364,6 +439,8 @@ module.exports = {
   checkCooldownAndConcurrency,
   executeRemediation,
   formatRemediation,
+  waitForActiveRemediations,
+  reconcileInterruptedRemediations,
   ALLOWED_ACTIONS,
   ALLOWED_TARGETS,
   ALLOWED_NAMESPACES,

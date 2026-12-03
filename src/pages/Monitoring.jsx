@@ -279,12 +279,20 @@ export default function Monitoring() {
               </p>
             </div>
 
-            <div className="p-space-md rounded-xl bg-surface-container-low shadow-sm">
+            <div className="p-space-md rounded-xl bg-surface-container-low shadow-sm" title={selectedApp.last_failure_message || ''}>
               <span className="font-label-code-sm text-outline uppercase">Last Observed Failure</span>
-              <div className="mt-1 font-label-code-md font-bold text-on-surface">
-                {selectedApp.last_failure_type || 'None Recorded'}
+              <div className="mt-1 font-label-code-md font-bold text-on-surface flex items-center gap-1.5 flex-wrap">
+                <span>
+                  {selectedApp.last_failure_type ||
+                    (selectedApp.last_observed_failure_at ? 'Failure Recorded' : 'None Recorded')}
+                </span>
+                {selectedApp.last_failure_type && selectedApp.display_state === 'healthy' && (
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-tertiary-container/30 text-tertiary">
+                    Recovered
+                  </span>
+                )}
               </div>
-              <p className="text-[11px] text-on-surface-variant">
+              <p className="text-[11px] text-on-surface-variant truncate">
                 {formatShortTimestamp(selectedApp.last_observed_failure_at)}
               </p>
             </div>

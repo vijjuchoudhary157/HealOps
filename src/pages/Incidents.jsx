@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { incidentsAPI, monitoringAPI, systemAPI } from '../services/api';
-import { notifyIncidentsUpdated } from '../utils/polling';
+import { notifyIncidentsUpdated, useSmartPolling, INCIDENTS_UPDATED_EVENT } from '../utils/polling';
 
 export default function Incidents() {
   const navigate = useNavigate();
@@ -51,11 +51,11 @@ export default function Incidents() {
     }
   }, []);
 
-  const fetchIncidents = useCallback(async () => {
+  const fetchIncidents = useCallback(async ({ silent = false } = {}) => {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError('');
       const params = {
         page,
@@ -73,7 +73,7 @@ export default function Incidents() {
       setError(err.message || 'Failed to load incidents');
     } finally {
       inFlightRef.current = false;
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [incidentSource, page, statusFilter, severityFilter, search]);
 
@@ -85,6 +85,41 @@ export default function Incidents() {
   useEffect(() => {
     fetchSystemContext();
   }, [fetchSystemContext]);
+
+  const refreshActiveIncidents = useCallback(async () => {
+    await Promise.allSettled([
+      fetchStats(),
+      fetchIncidents({ silent: true }),
+    ]);
+    if (selectedIncident?.id) {
+      try {
+        const detailData = incidentSource === 'monitoring'
+          ? await monitoringAPI.getIncidentById(selectedIncident.id)
+          : await incidentsAPI.getById(selectedIncident.id);
+        if (detailData?.incident) {
+          setSelectedIncident(detailData.incident);
+          setTimeline(detailData.timeline || []);
+        }
+      } catch {
+        // Ignore transient detail poll errors
+      }
+    }
+  }, [fetchStats, fetchIncidents, selectedIncident?.id, incidentSource]);
+
+  const { triggerRefresh: triggerIncidentPoll } = useSmartPolling({
+    callback: refreshActiveIncidents,
+    environment: systemStatus?.environment || 'unavailable',
+  });
+
+  useEffect(() => {
+    const handleUpdated = () => {
+      triggerIncidentPoll();
+    };
+    window.addEventListener(INCIDENTS_UPDATED_EVENT, handleUpdated);
+    return () => {
+      window.removeEventListener(INCIDENTS_UPDATED_EVENT, handleUpdated);
+    };
+  }, [triggerIncidentPoll]);
 
   const openDetailsModal = async (incidentId) => {
     try {
@@ -630,7 +665,11 @@ export default function Incidents() {
                 {selectedIncident?.labels && Object.keys(selectedIncident.labels).length > 0 && (
                   <div className="flex flex-col gap-1.5">
                     <span className="font-label-code-sm text-label-code-sm text-outline uppercase font-semibold">
-                      Prometheus Alert Labels
+                      {incidentSource === 'monitoring' ||
+                      selectedIncident?.incident_source === 'application_monitor' ||
+                      selectedIncident?.application_id != null
+                        ? 'Application Monitor Evidence Labels'
+                        : 'Prometheus Alert Labels'}
                     </span>
                     <div className="flex flex-wrap gap-1.5">
                       {Object.entries(selectedIncident.labels).map(([k, v]) => (

@@ -858,6 +858,70 @@ describe('Incident Management & Alertmanager Webhook Flow', () => {
       expect(res.body.remediation).toBeDefined();
       expect(res.body.remediation.id).toEqual(remId);
     });
+
+    it('k8sClient.isRolloutStatusComplete rejects premature maxSurge states until old pods terminate', () => {
+      const { isRolloutStatusComplete } = require('../src/services/k8sClient.service');
+
+      // Premature maxSurge state: surge pod updatedReplicas=1 + old pod readyReplicas=1 -> total status.replicas=2
+      const duringSurge = isRolloutStatusComplete(
+        {
+          metadata: { generation: 14 },
+          spec: { replicas: 1 },
+          status: {
+            observedGeneration: 14,
+            replicas: 2,
+            updatedReplicas: 1,
+            readyReplicas: 1,
+            availableReplicas: 1,
+            unavailableReplicas: 1,
+            conditions: [{ type: 'Progressing', status: 'True', reason: 'ReplicaSetUpdated' }],
+          },
+        },
+        { minGeneration: 14 }
+      );
+      expect(duringSurge.complete).toBe(false);
+
+      // True completion: old pod terminated (replicas === 1) and NewReplicaSetAvailable
+      const finished = isRolloutStatusComplete(
+        {
+          metadata: { generation: 14 },
+          spec: { replicas: 1 },
+          status: {
+            observedGeneration: 14,
+            replicas: 1,
+            updatedReplicas: 1,
+            readyReplicas: 1,
+            availableReplicas: 1,
+            unavailableReplicas: 0,
+            conditions: [{ type: 'Progressing', status: 'True', reason: 'NewReplicaSetAvailable' }],
+          },
+        },
+        { minGeneration: 14 }
+      );
+      expect(finished.complete).toBe(true);
+    });
+
+    it('reconcileInterruptedRemediations cleans up stale executing remediations cleanly', async () => {
+      const { reconcileInterruptedRemediations } = require('../src/services/remediation.service');
+
+      const insRes = await pool.query(
+        `INSERT INTO incident_remediations (
+          incident_id, action_type, target_deployment, namespace, requested_by, approval_timestamp, execution_started_at, status
+        ) VALUES ($1, 'restart_deployment', 'healops-backend', 'healops', 'test@healops.dev', NOW() - INTERVAL '10 minutes', NOW() - INTERVAL '10 minutes', 'executing')
+        RETURNING id`,
+        [incidentId]
+      );
+      const staleId = insRes.rows[0].id;
+
+      const recoveredCount = await reconcileInterruptedRemediations(180);
+      expect(recoveredCount).toBeGreaterThanOrEqual(1);
+
+      const checkRes = await pool.query('SELECT status, error_details FROM incident_remediations WHERE id = $1', [staleId]);
+      expect(checkRes.rows[0].status).toBe('recovery_unverified');
+      expect(checkRes.rows[0].error_details).toMatch(/terminated before rollout verification/i);
+
+      await pool.query('DELETE FROM incident_remediations WHERE id = $1', [staleId]);
+    });
   });
 
   describe('Phase 11C Registration Invite Code & Public API Security', () => {

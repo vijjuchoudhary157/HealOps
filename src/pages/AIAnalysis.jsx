@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { incidentsAPI, analysisAPI, remediationAPI, systemAPI, monitoringAPI } from '../services/api';
-import { notifyIncidentsUpdated } from '../utils/polling';
+import { notifyIncidentsUpdated, useSmartPolling, INCIDENTS_UPDATED_EVENT } from '../utils/polling';
 
 export default function AIAnalysis() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -28,6 +28,7 @@ export default function AIAnalysis() {
   const [authorizedChecked, setAuthorizedChecked] = useState(false);
   const [remediationMsg, setRemediationMsg] = useState(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const postRemediationPollRef = useRef(null);
 
   // Check backend runtime capabilities (Kubernetes / Prometheus / Remediation availability)
   useEffect(() => {
@@ -167,6 +168,64 @@ export default function AIAnalysis() {
     }
   }, [selectedIncidentId, fetchRemediationsForIncident]);
 
+  // Silent background refresh so Firing -> Resolved transitions appear without manual reload
+  const syncSelectedIncidentSilently = useCallback(async () => {
+    if (analyzing || remediating) return;
+    try {
+      const listData = analysisSource === 'monitoring'
+        ? await monitoringAPI.getIncidents({ limit: 50 })
+        : await incidentsAPI.getAll({ limit: 50 });
+      if (Array.isArray(listData?.incidents)) {
+        setIncidents(listData.incidents);
+      }
+
+      if (selectedIncidentId) {
+        const detailData = analysisSource === 'monitoring'
+          ? await monitoringAPI.getIncidentById(selectedIncidentId)
+          : await incidentsAPI.getById(selectedIncidentId);
+        if (detailData?.incident) {
+          setSelectedIncident(prev => ({ ...(prev || {}), ...detailData.incident }));
+          if (detailData.incident.status === 'resolved' && postRemediationPollRef.current) {
+            clearInterval(postRemediationPollRef.current);
+            postRemediationPollRef.current = null;
+          }
+        }
+        if (analysisSource !== 'monitoring') {
+          const remData = await remediationAPI.getIncidentRemediations(selectedIncidentId);
+          if (Array.isArray(remData?.remediations)) {
+            setRemediations(remData.remediations);
+          }
+        }
+      }
+    } catch {
+      // Ignore silent background sync errors
+    }
+  }, [analysisSource, selectedIncidentId, analyzing, remediating]);
+
+  const { triggerRefresh: triggerSilentSync } = useSmartPolling({
+    callback: syncSelectedIncidentSilently,
+    environment: systemStatus?.environment || 'unavailable',
+  });
+
+  useEffect(() => {
+    const handleUpdated = () => {
+      triggerSilentSync();
+    };
+    window.addEventListener(INCIDENTS_UPDATED_EVENT, handleUpdated);
+    return () => {
+      window.removeEventListener(INCIDENTS_UPDATED_EVENT, handleUpdated);
+    };
+  }, [triggerSilentSync]);
+
+  useEffect(() => {
+    return () => {
+      if (postRemediationPollRef.current) {
+        clearInterval(postRemediationPollRef.current);
+        postRemediationPollRef.current = null;
+      }
+    };
+  }, []);
+
   // Cooldown countdown ticker
   useEffect(() => {
     if (cooldownSeconds <= 0) return;
@@ -254,7 +313,25 @@ export default function AIAnalysis() {
       });
       await fetchRemediationsForIncident(selectedIncidentId);
       await fetchAnalysisForIncident(selectedIncidentId);
+      await syncSelectedIncidentSilently();
       notifyIncidentsUpdated();
+
+      // Poll briefly after successful remediation until Alertmanager resolved webhook lands
+      if (isSucceeded) {
+        if (postRemediationPollRef.current) {
+          clearInterval(postRemediationPollRef.current);
+        }
+        let ticks = 0;
+        postRemediationPollRef.current = setInterval(async () => {
+          ticks += 1;
+          await syncSelectedIncidentSilently();
+          notifyIncidentsUpdated();
+          if (ticks >= 7 && postRemediationPollRef.current) {
+            clearInterval(postRemediationPollRef.current);
+            postRemediationPollRef.current = null;
+          }
+        }, 5000);
+      }
     } catch (err) {
       console.error('Remediation execution failed:', err);
       setRemediationMsg({
@@ -594,8 +671,16 @@ export default function AIAnalysis() {
                   </span>
                 </div>
                 <div>
-                  <span className="text-outline">Namespace:</span>{' '}
-                  <span className="text-on-surface">{selectedIncident?.labels?.namespace || 'unspecified'}</span>
+                  <span className="text-outline">
+                    {analysisSource === 'monitoring' || selectedIncident?.incident_source === 'application_monitor'
+                      ? 'Origin:'
+                      : 'Namespace:'}
+                  </span>{' '}
+                  <span className="text-on-surface">
+                    {analysisSource === 'monitoring' || selectedIncident?.incident_source === 'application_monitor'
+                      ? (selectedIncident?.labels?.origin || selectedIncident?.labels?.target_url || 'external')
+                      : (selectedIncident?.labels?.namespace || 'unspecified')}
+                  </span>
                 </div>
               </div>
             </div>

@@ -204,7 +204,7 @@ The self-healing remediation engine (`backend/src/services/remediation.service.j
 - **Workload & Action Whitelist:** Only predefined actions (`restart_deployment`), targets (`healops-backend`), and namespaces (`healops`) are permitted. Arbitrary script execution is architecturally disallowed.
 - **Concurrency Guard:** Prevents concurrent remediation jobs on the same target deployment.
 - **Cooldown Window (180 Seconds):** Enforces a 3-minute cooldown period after every successful restart to allow Kubernetes scheduler and pod caches to stabilize.
-- **Recovery Verification Probe:** After triggering a rollout, the engine polls Kubernetes ReplicaSet conditions and executes an HTTP `GET /ready` probe against the new pod before marking the run `succeeded`.
+- **Recovery Verification Probe & Safe Self-Restart:** After triggering a rollout, the engine waits for `RollingUpdate` completion (`observedGeneration` catch-up and surge replicas returning to desired `spec.replicas`) and probes `GET /ready` before persisting `succeeded` in PostgreSQL. `SIGTERM` draining waits up to 25 seconds for active remediations to finish committing audit records, and startup reconciliation recovers any interrupted `executing` records.
 
 ---
 
@@ -482,63 +482,103 @@ All API endpoints except `/health`, `/ready`, `/metrics`, and `/api/incidents/we
 The HealOps test suite validates backend integrity, API contracts, and browser workflows:
 
 ```bash
-# 1. Backend Unit & Integration Tests (Jest)
+# 1. Backend Unit & Integration Tests (Jest — 83/83 tests) and Sanitized Report
+node backend/scripts/generate-test-report.js
+
+# Or run Jest directly from backend/
 cd backend
 npm test
 
-# 2. API Contract Tests (Newman / Postman)
+# 2. Frontend Production Build
+npm run build
+
+# 3. API Contract Tests (Newman / Postman)
 npm run test:api
 
-# 3. End-to-End Browser Tests (Playwright)
+# 4. End-to-End Browser Tests (Playwright)
 npm run test:e2e
 ```
 
 ---
 
-## 21. Live Demonstration Workflow
+## 21. Live Kubernetes Self-Healing Demonstration Runbook
 
-To execute an end-to-end incident, RCA, and remediation demonstration in a local Kubernetes cluster:
+To demonstrate genuine end-to-end observability, alerting, RCA, and human-approved recovery on `docker-desktop` Kubernetes (current local images: `healops-backend:v6`, `healops-frontend:v5`):
 
-1. **Inject Controlled Synthetic Alert:**
-   ```bash
-   kubectl exec -i -n healops deployment/healops-backend -- curl -s -X POST "http://healops-alertmanager:9093/api/v2/alerts" \
-     -H "Content-Type: application/json" \
-     -d '[{
-       "labels": {
-         "alertname": "HighContainerMemoryUsage",
-         "severity": "critical",
-         "namespace": "healops",
-         "pod": "healops-backend-live-demo-2",
-         "container": "backend",
-         "component": "backend"
-       },
-       "annotations": {
-         "summary": "Demonstration: High container memory usage",
-         "description": "Controlled synthetic alert for HealOps remediation demonstration."
-       },
-       "startsAt": "'"$(date -u +%FT%TZ)"'",
-       "endsAt": "'"$(date -u -d '+24 hours' +%FT%TZ)"'"
-     }]'
+1. **Preflight & Port-Forward Terminals:**
+   ```powershell
+   kubectl config use-context docker-desktop
+   kubectl -n healops get deployments,pods
+   # Terminal 1: UI & API proxy (http://localhost:8090)
+   kubectl -n healops port-forward svc/healops-frontend 8090:80
+   # Terminal 2: Prometheus UI (http://localhost:9090/alerts)
+   kubectl -n healops port-forward svc/healops-prometheus 9090:9090
+   # Terminal 3 (optional): Alertmanager UI (http://localhost:9093)
+   kubectl -n healops port-forward svc/healops-alertmanager 9093:9093
    ```
 
-2. **Observe Firing Incident in UI:** Open [http://localhost:8090/incidents](http://localhost:8090/incidents) to observe the incoming firing incident.
-3. **Generate Root Cause Diagnostics:** Open the AI Analysis tab and click **"Run Incident Root Cause Diagnostics"**.
-4. **Approve Remediation:** Click **"Approve & Execute Remediation"**, check the authorization box, and confirm.
-5. **Verify Rolling Restart Rollout:** Observe the rolling restart in Kubernetes:
-   ```bash
-   kubectl get pods -l app=healops-backend -n healops -w
+2. **Induce Bounded `HighContainerMemoryUsage` Condition (`~88%` working set, 12-min auto-expiry + `240 MiB` safety watchdog):**
+   ```powershell
+   $pod = kubectl -n healops get pods -l app=healops-backend -o jsonpath='{.items[0].metadata.name}'
+   $script = @'
+   const fs = require('fs');
+   function getWS() {
+     const cur = Number(fs.readFileSync('/sys/fs/cgroup/memory.current', 'utf8').trim());
+     const m = fs.readFileSync('/sys/fs/cgroup/memory.stat', 'utf8').match(/^inactive_file\s+(\d+)/m);
+     return cur - (m ? Number(m[1]) : 0);
+   }
+   const chunks = [];
+   while (getWS() < 236978176 && chunks.length < 25) {
+     chunks.push(Buffer.alloc(8 * 1024 * 1024, 0x41));
+   }
+   fs.writeFileSync('/tmp/healops_mem_demo.pid', String(process.pid));
+   const endAt = Date.now() + 720000;
+   const t = setInterval(() => {
+     try { if (getWS() > 251658240 || Date.now() >= endAt) { clearInterval(t); process.exit(0); } } catch {}
+     for (const c of chunks) c[0] = (c[0] + 1) % 256;
+   }, 2000);
+   '@
+   $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script))
+   kubectl -n healops exec $pod -- node -e "require('fs').writeFileSync('/tmp/mem_demo.js',Buffer.from('$b64','base64'));const c=require('child_process').spawn('node',['/tmp/mem_demo.js'],{detached:true,stdio:'ignore'});c.unref();console.log('PID:',c.pid);"
    ```
-6. **Inspect Audit History:** Observe the recovery audit record confirming `SUCCEEDED` with `/ready` probe latency.
+   *(Emergency abort before remediation: `kubectl -n healops exec $pod -- sh -c 'kill -9 $(cat /tmp/healops_mem_demo.pid)'`)*
+
+3. **Observe Genuine Detection (~3 minutes):**
+   - Prometheus (`http://localhost:9090/alerts`) shows `HighContainerMemoryUsage` transition `pending` -> `firing` (`> 85%` for `3m`).
+   - Alertmanager (`group_wait: 10s`) delivers `POST /api/incidents/webhook` to HealOps and creates/reopens the incident automatically.
+4. **Generate RCA & Approve Remediation in UI (`http://localhost:8090`):**
+   - Open **Incidents** or **AI Analysis** -> click **Run Incident Root Cause Diagnostics** (corroborates live Prometheus MiB working-set telemetry).
+   - Scroll to **Self-Healing Remediation** -> click **Approve & Execute Remediation**, tick authorization, and confirm (`restart_deployment` on `healops-backend` in `healops`).
+5. **Verify Genuine Recovery & Audit:**
+   ```powershell
+   kubectl -n healops rollout status deployment/healops-backend
+   kubectl -n healops get pods,rs -l app=healops-backend
+   ```
+   - Verify a replacement pod became `1/1 Running`, the stressed pod terminated, memory working set returned to baseline (`~16–28%`), Prometheus/Alertmanager cleared the alert (`send_resolved: true`), and the incident auto-updated to `resolved` with `succeeded` remediation audit persisted in `incident_remediations`.
+
+*(Alternative 30-second Alertmanager API test when full 3-minute Prometheus evaluation isn't needed:)*
+```bash
+kubectl exec -i -n healops deployment/healops-backend -- curl -s -X POST "http://healops-alertmanager:9093/api/v2/alerts" \
+  -H "Content-Type: application/json" \
+  -d '[{"labels":{"alertname":"HighContainerMemoryUsage","severity":"critical","namespace":"healops","pod":"healops-backend-live-demo","container":"backend","component":"backend"},"annotations":{"summary":"Demonstration: High container memory usage","description":"Controlled synthetic alert for HealOps remediation demonstration."}}]'
+```
+
+### Public Cloud Application Monitoring Demonstration (`https://healops-web.vercel.app`)
+
+1. Sign in at `https://healops-web.vercel.app` (registration requires `REGISTRATION_INVITE_CODE` configured on the Vercel backend).
+2. Open **Applications** → click **Use Demo Target** (`https://healops-backend-two.vercel.app/api/demo-target/health`, 1-minute temporary demo mode, automatically expires back to 10-minute normal cadence after 24 hours).
+3. Publish the verification token using your `DEMO_CONTROL_SECRET` and click **Verify Ownership**.
+4. Simulate an isolated HTTP `503` outage on `/api/demo-target/control`, run two checks (or temporary scheduled `POST /api/monitoring/run` with `MONITORING_CRON_SECRET`) to open a private **Website Monitoring** incident (`HTTPServerError`), and inspect evidence-based Monitoring RCA in **AI Analysis → My Monitored Apps**.
+5. Restore `/api/demo-target/control` to HTTP `200`, verify automatic recovery resolution on the next check, and ensure any temporary external `cron-job.org` job is paused/disabled immediately after the demonstration.
 
 ---
 
 ## 22. Known Limitations & Honest Disclosures
 
-- **Self-Monitoring Scope (MVP):** HealOps is currently configured to monitor its own application components and cluster infrastructure. It is not an arbitrary agent runner for multi-tenant customer clusters.
-- **Rule-Based Fallback:** When external LLM API keys are unconfigured, RCA is generated by a deterministic heuristic engine. It does not pretend to use an LLM when one is not active.
-- **Synthetic Alerting for Demonstrations:** Because production hardware failures and memory leaks cannot be reliably induced safely during live demonstrations, synthetic Alertmanager API payloads are utilized for controlled walkthroughs.
+- **Self-Monitoring & External HTTPS Scope (MVP):** In-cluster remediation (`restart_deployment`) targets only `healops-backend` in `healops` via least-privilege RBAC. External HTTPS application monitoring (`Applications` / `Monitoring` views) verifies public HTTPS endpoints (`port 443`, SSRF-guarded, `GET /.well-known/healops-verification.txt` ownership verification) and intentionally blocks Kubernetes rollout actions (`403`).
+- **Rule-Based Fallback:** When external LLM API keys are unconfigured, RCA is generated by deterministic heuristic engines (evidence-backed Prometheus queries for cluster incidents; measured HTTP status/latency/DNS/TLS observations for monitored endpoints).
 - **No Terraform in Repository:** Infrastructure is provisioned via native Kubernetes YAML manifests and Docker Compose; no Terraform HCL code is included.
-- **Academic & Prototype Status:** HealOps is an advanced engineering prototype and academic demonstration; it is not yet certified for mission-critical enterprise production environments without secondary human oversight.
+- **Academic & Prototype Status:** HealOps is an engineering prototype and academic demonstration; it is not yet certified for mission-critical enterprise production environments without secondary human oversight.
 
 ---
 

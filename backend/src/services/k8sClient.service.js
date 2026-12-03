@@ -167,41 +167,84 @@ async function restartDeployment(namespace, deploymentName) {
 }
 
 /**
+ * Evaluate whether a Kubernetes Deployment has genuinely completed its rollout,
+ * accounting for RollingUpdate surge replicas (status.replicas must return to spec.replicas).
+ */
+function isRolloutStatusComplete(dep, options = {}) {
+  if (!dep) return { complete: false, stalled: false };
+  const specReplicas = dep.spec?.replicas ?? 1;
+  const status = dep.status || {};
+
+  const observedGen = status.observedGeneration || 0;
+  const metaGen = dep.metadata?.generation || 0;
+  const minGen = Number(options.minGeneration) || 0;
+  const statusReplicas = status.replicas ?? 0;
+  const updatedReplicas = status.updatedReplicas ?? 0;
+  const availableReplicas = status.availableReplicas ?? 0;
+  const readyReplicas = status.readyReplicas ?? 0;
+  const unavailableReplicas = status.unavailableReplicas ?? 0;
+
+  const conditions = Array.isArray(status.conditions) ? status.conditions : [];
+  const progressingCond = conditions.find(c => c.type === 'Progressing');
+  if (progressingCond && progressingCond.status === 'False') {
+    return {
+      complete: false,
+      stalled: true,
+      error: progressingCond.message || `Rollout stalled (${progressingCond.reason || 'ProgressDeadlineExceeded'})`,
+      status
+    };
+  }
+
+  const generationCaughtUp = observedGen >= Math.max(metaGen, minGen);
+  const progressingDone = !progressingCond || progressingCond.reason === 'NewReplicaSetAvailable';
+
+  const complete = Boolean(
+    generationCaughtUp &&
+    progressingDone &&
+    statusReplicas === specReplicas &&
+    updatedReplicas === specReplicas &&
+    availableReplicas === specReplicas &&
+    readyReplicas === specReplicas &&
+    unavailableReplicas === 0
+  );
+
+  return { complete, stalled: false, specReplicas, status };
+}
+
+/**
  * Poll deployment status until rollout completes
  */
-async function pollDeploymentRollout(namespace, deploymentName, timeoutMs = 60000, pollIntervalMs = 2000) {
+async function pollDeploymentRollout(
+  namespace,
+  deploymentName,
+  timeoutMs = 60000,
+  pollIntervalMs = 2000,
+  options = {}
+) {
   const startTime = Date.now();
   let lastStatus = null;
 
   while (Date.now() - startTime < timeoutMs) {
     try {
       const dep = await getDeployment(namespace, deploymentName);
-      const specReplicas = dep.spec?.replicas || 1;
-      const status = dep.status || {};
-      lastStatus = status;
+      const evaluation = isRolloutStatusComplete(dep, options);
+      lastStatus = evaluation.status || dep.status || {};
 
-      const observedGen = status.observedGeneration || 0;
-      const metaGen = dep.metadata?.generation || 0;
-      const updatedReplicas = status.updatedReplicas || 0;
-      const availableReplicas = status.availableReplicas || 0;
-      const readyReplicas = status.readyReplicas || 0;
+      if (evaluation.stalled) {
+        return {
+          completed: false,
+          durationMs: Date.now() - startTime,
+          error: evaluation.error,
+          lastStatus
+        };
+      }
 
-      // Rollout is complete when:
-      // 1. Observed generation >= metadata generation
-      // 2. Updated replicas == spec replicas
-      // 3. Available replicas == spec replicas
-      // 4. Ready replicas == spec replicas
-      if (
-        observedGen >= metaGen &&
-        updatedReplicas === specReplicas &&
-        availableReplicas === specReplicas &&
-        readyReplicas === specReplicas
-      ) {
+      if (evaluation.complete) {
         return {
           completed: true,
           durationMs: Date.now() - startTime,
-          replicas: specReplicas,
-          status
+          replicas: evaluation.specReplicas,
+          status: evaluation.status
         };
       }
     } catch (err) {
@@ -293,6 +336,7 @@ module.exports = {
   requestK8s,
   getDeployment,
   restartDeployment,
+  isRolloutStatusComplete,
   pollDeploymentRollout,
   verifyReadinessProbe
 };

@@ -332,7 +332,9 @@ describe('Phase 11B Cloud Compatibility & Security Configuration', () => {
 
       jest.spyOn(k8sClient, 'isK8sAvailable').mockReturnValue(true);
       jest.spyOn(k8sClient, 'getDeployment').mockResolvedValue({
-        body: { status: { replicas: 1, readyReplicas: 1, availableReplicas: 1, updatedReplicas: 1 } },
+        metadata: { name: 'healops-backend' },
+        spec: { replicas: 1 },
+        status: { replicas: 1, readyReplicas: 1, availableReplicas: 1, updatedReplicas: 1 },
       });
       jest.spyOn(pool, 'query').mockResolvedValue({ rows: [{ '?column?': 1 }] });
 
@@ -348,6 +350,10 @@ describe('Phase 11B Cloud Compatibility & Security Configuration', () => {
       const payload = res.json.mock.calls[0][0];
 
       expect(payload.environment).toBe('kubernetes');
+      expect(payload.kubernetes.deployment.replicas).toBe(1);
+      expect(payload.kubernetes.deployment.readyReplicas).toBe(1);
+      expect(payload.kubernetes.deployment.availableReplicas).toBe(1);
+      expect(payload.kubernetes.deployment.updatedReplicas).toBe(1);
       expect(payload.remediation.available).toBe(true);
       expect(payload.remediation.mode).toBe('in-cluster-rbac');
       expect(payload.remediation.service_account).toBe('healops-remediation-sa');

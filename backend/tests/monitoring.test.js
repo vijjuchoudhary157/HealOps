@@ -568,6 +568,13 @@ describe('Phase 13 Application Monitoring MVP', () => {
       expect(recoveredDetail.body.incident.status).toBe('resolved');
       expect(recoveredDetail.body.timeline.some((e) => e.event_type === 'resolved' && /Automatic recovery/i.test(e.summary))).toBe(true);
 
+      const appAfterRecovery = await request(app)
+        .get(`/api/applications/${appAId}`)
+        .set('Authorization', `Bearer ${userAToken}`);
+      expect(appAfterRecovery.body.application.current_state).toBe('healthy');
+      expect(appAfterRecovery.body.application.last_failure_type).toBe('HTTPServerError');
+      expect(appAfterRecovery.body.application.last_observed_failure_at).toBeTruthy();
+
       // Unrelated shared Kubernetes/Alertmanager incident MUST remain firing
       const sharedCheck = await request(app)
         .get(`/api/incidents/${sharedIncidentId}`)

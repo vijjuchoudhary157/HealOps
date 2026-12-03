@@ -131,10 +131,11 @@ const getSystemStatus = async (req, res, next) => {
     if (k8sAvailable) {
       try {
         const deploy = await k8sClient.getDeployment(namespace, 'healops-backend');
-        const status = deploy.body?.status || {};
+        const status = deploy?.status || deploy?.body?.status || {};
+        const specReplicas = deploy?.spec?.replicas ?? deploy?.body?.spec?.replicas ?? status.replicas ?? 0;
         k8sDetails.deployment = {
           name: 'healops-backend',
-          replicas: status.replicas ?? 0,
+          replicas: status.replicas ?? specReplicas,
           readyReplicas: status.readyReplicas ?? 0,
           availableReplicas: status.availableReplicas ?? 0,
           updatedReplicas: status.updatedReplicas ?? 0
