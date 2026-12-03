@@ -75,8 +75,11 @@ const getIncidentRemediations = async (req, res, next) => {
   }
 
   try {
-    // Check incident existence
-    const incidentRes = await pool.query('SELECT id, alertname, status, severity FROM incidents WHERE id = $1', [incidentId]);
+    // Check shared incident existence (never expose private app incidents via remediation endpoint)
+    const incidentRes = await pool.query(
+      'SELECT id, alertname, status, severity FROM incidents WHERE id = $1 AND application_id IS NULL',
+      [incidentId]
+    );
     if (incidentRes.rows.length === 0) {
       return res.status(404).json({
         error: { message: `Incident with ID ${incidentId} not found`, status: 404 }
@@ -119,7 +122,7 @@ const getRemediationById = async (req, res, next) => {
       `SELECT r.*, i.alertname, i.status as incident_status, i.severity as incident_severity
        FROM incident_remediations r
        JOIN incidents i ON r.incident_id = i.id
-       WHERE r.id = $1`,
+       WHERE r.id = $1 AND i.application_id IS NULL`,
       [remediationId]
     );
 
@@ -148,7 +151,7 @@ const getAllRemediations = async (req, res, next) => {
   const { status, target, page = 1, limit = 20 } = req.query;
   const offset = (Math.max(1, parseInt(page, 10)) - 1) * parseInt(limit, 10);
 
-  const conditions = [];
+  const conditions = ['i.application_id IS NULL'];
   const params = [];
 
   if (status) {
@@ -161,11 +164,11 @@ const getAllRemediations = async (req, res, next) => {
     conditions.push(`r.target_deployment = $${params.length}`);
   }
 
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
   try {
     const countRes = await pool.query(
-      `SELECT COUNT(*) FROM incident_remediations r ${whereClause}`,
+      `SELECT COUNT(*) FROM incident_remediations r JOIN incidents i ON r.incident_id = i.id ${whereClause}`,
       params
     );
     const total = parseInt(countRes.rows[0].count, 10);

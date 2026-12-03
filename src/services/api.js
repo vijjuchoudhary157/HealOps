@@ -186,3 +186,58 @@ export const systemAPI = {
     };
   },
 };
+
+export const applicationsAPI = {
+  getAll: () => fetchWithAuth('/applications', { method: 'GET' }),
+  getById: (id) => fetchWithAuth(`/applications/${id}`, { method: 'GET' }),
+  create: (data) =>
+    fetchWithAuth('/applications', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  update: (id, data) =>
+    fetchWithAuth(`/applications/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  delete: (id) => fetchWithAuth(`/applications/${id}`, { method: 'DELETE' }),
+  verify: (id) => fetchWithAuth(`/applications/${id}/verify`, { method: 'POST' }),
+  pause: (id) => fetchWithAuth(`/applications/${id}/pause`, { method: 'POST' }),
+  resume: (id) => fetchWithAuth(`/applications/${id}/resume`, { method: 'POST' }),
+  checkNow: (id) => fetchWithAuth(`/applications/${id}/check`, { method: 'POST' }),
+  getChecks: (id, limit = 50) =>
+    fetchWithAuth(`/applications/${id}/checks?limit=${limit}`, { method: 'GET' }),
+};
+
+export const monitoringAPI = {
+  getOverview: () => fetchWithAuth('/monitoring/overview', { method: 'GET' }),
+  getIncidents: (params = {}) => {
+    const searchParams = new URLSearchParams();
+    if (params.page) searchParams.set('page', params.page);
+    if (params.limit) searchParams.set('limit', params.limit);
+    if (params.application_id) searchParams.set('application_id', params.application_id);
+    if (params.status && params.status !== 'all') searchParams.set('status', params.status);
+    if (params.severity && params.severity !== 'all') searchParams.set('severity', params.severity);
+    if (params.search) searchParams.set('search', params.search);
+    const query = searchParams.toString();
+    return fetchWithAuth(`/monitoring/incidents${query ? `?${query}` : ''}`, { method: 'GET' });
+  },
+  getIncidentById: (id) => fetchWithAuth(`/monitoring/incidents/${id}`, { method: 'GET' }),
+  updateIncidentStatus: (id, status) =>
+    fetchWithAuth(`/monitoring/incidents/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  analyzeIncident: (id) => fetchWithAuth(`/monitoring/incidents/${id}/analyze`, { method: 'POST' }),
+  getIncidentAnalysis: (id) => fetchWithAuth(`/monitoring/incidents/${id}/analysis`, { method: 'GET' }),
+};
+
+export const demoTargetAPI = {
+  getStatus: () => fetchWithAuth('/demo-target/status', { method: 'GET' }),
+  control: (data, controlSecret) =>
+    fetchWithAuth('/demo-target/control', {
+      method: 'POST',
+      headers: controlSecret ? { 'X-Demo-Control-Secret': controlSecret } : {},
+      body: JSON.stringify(data),
+    }),
+};

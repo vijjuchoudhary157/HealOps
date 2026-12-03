@@ -1,0 +1,618 @@
+{
+  "report_type": "latest_recorded_execution",
+  "runner": "Jest (backend unit & integration suite)",
+  "generated_at": "2026-12-03T00:46:25.183Z",
+  "source_revision": "d9fc610",
+  "success": true,
+  "summary": {
+    "total_tests": 81,
+    "passed_tests": 81,
+    "failed_tests": 0,
+    "skipped_tests": 0,
+    "total_suites": 3,
+    "passed_suites": 3,
+    "failed_suites": 0
+  },
+  "suites": [
+    {
+      "name": "tests/monitoring.test.js",
+      "status": "passed",
+      "duration_ms": 4033,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "total": 11,
+      "tests": [
+        {
+          "suite": "tests/monitoring.test.js",
+          "group": "Phase 13 Application Monitoring MVP › Checkpoint 3: Explicit Additive Migration from Legacy 6-Table Schema",
+          "title": "upgrades an existing 6-table schema concurrently without losing existing data",
+          "status": "passed",
+          "duration_ms": 195
+        },
+        {
+          "suite": "tests/monitoring.test.js",
+          "group": "Phase 13 Application Monitoring MVP › Checkpoint 5: SSRF Guard, IPv4/IPv6/Mapped CIDRs, DNS Rebinding, Redirects & TLS",
+          "title": "blocks unsafe protocols, credentials, non-443 ports, and localhost/private/metadata IPs",
+          "status": "passed",
+          "duration_ms": 29
+        },
+        {
+          "suite": "tests/monitoring.test.js",
+          "group": "Phase 13 Application Monitoring MVP › Checkpoint 5: SSRF Guard, IPv4/IPv6/Mapped CIDRs, DNS Rebinding, Redirects & TLS",
+          "title": "rejects DNS responses containing any private/loopback IP (DNS rebinding multi-record defense)",
+          "status": "passed",
+          "duration_ms": 3
+        },
+        {
+          "suite": "tests/monitoring.test.js",
+          "group": "Phase 13 Application Monitoring MVP › Checkpoint 5: SSRF Guard, IPv4/IPv6/Mapped CIDRs, DNS Rebinding, Redirects & TLS",
+          "title": "pins DNS resolution once, verifies TLS, never sends auth headers, and never follows redirects",
+          "status": "passed",
+          "duration_ms": 25
+        },
+        {
+          "suite": "tests/monitoring.test.js",
+          "group": "Phase 13 Application Monitoring MVP › Checkpoint 5: SSRF Guard, IPv4/IPv6/Mapped CIDRs, DNS Rebinding, Redirects & TLS",
+          "title": "classifies DNS, TLS, timeout, HTTP 5xx, and slow response checks accurately",
+          "status": "passed",
+          "duration_ms": 184
+        },
+        {
+          "suite": "tests/monitoring.test.js",
+          "group": "Phase 13 Application Monitoring MVP › Checkpoints 4, 6, 7, 8, 9, 12: Isolation, Thresholds, Recovery, Scheduler & Demo Flow",
+          "title": "rejects private/SSRF URLs cleanly on application registration and enforces quotas & intervals",
+          "status": "passed",
+          "duration_ms": 36
+        },
+        {
+          "suite": "tests/monitoring.test.js",
+          "group": "Phase 13 Application Monitoring MVP › Checkpoints 4, 6, 7, 8, 9, 12: Isolation, Thresholds, Recovery, Scheduler & Demo Flow",
+          "title": "enforces demo control secret & executes ownership verification via SSRF-guarded well-known check",
+          "status": "passed",
+          "duration_ms": 111
+        },
+        {
+          "suite": "tests/monitoring.test.js",
+          "group": "Phase 13 Application Monitoring MVP › Checkpoints 4, 6, 7, 8, 9, 12: Isolation, Thresholds, Recovery, Scheduler & Demo Flow",
+          "title": "detects healthy check, then deliberate HTTP 503 outage, deduplicates, runs monitoring RCA, and auto-resolves on recovery",
+          "status": "passed",
+          "duration_ms": 236
+        },
+        {
+          "suite": "tests/monitoring.test.js",
+          "group": "Phase 13 Application Monitoring MVP › Checkpoints 4, 6, 7, 8, 9, 12: Isolation, Thresholds, Recovery, Scheduler & Demo Flow",
+          "title": "enforces strict cross-user ownership and shared legacy incident isolation",
+          "status": "passed",
+          "duration_ms": 77
+        },
+        {
+          "suite": "tests/monitoring.test.js",
+          "group": "Phase 13 Application Monitoring MVP › Checkpoints 4, 6, 7, 8, 9, 12: Isolation, Thresholds, Recovery, Scheduler & Demo Flow",
+          "title": "prevents overlapping scheduler runs cleanly and honors global MONITORING_ENABLED=false",
+          "status": "passed",
+          "duration_ms": 12
+        },
+        {
+          "suite": "tests/monitoring.test.js",
+          "group": "Phase 13 Application Monitoring MVP › Checkpoints 4, 6, 7, 8, 9, 12: Isolation, Thresholds, Recovery, Scheduler & Demo Flow",
+          "title": "prevents parallel manual Check Now race bypasses, enforces daily cap & expires temporary demo mode",
+          "status": "passed",
+          "duration_ms": 596
+        }
+      ]
+    },
+    {
+      "name": "tests/api.test.js",
+      "status": "passed",
+      "duration_ms": 2162,
+      "passed": 46,
+      "failed": 0,
+      "skipped": 0,
+      "total": 46,
+      "tests": [
+        {
+          "suite": "tests/api.test.js",
+          "group": "System Endpoints",
+          "title": "GET /health should return healthy status",
+          "status": "passed",
+          "duration_ms": 5
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "System Endpoints",
+          "title": "GET /ready should return ready status when db is connected",
+          "status": "passed",
+          "duration_ms": 7
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "System Endpoints",
+          "title": "GET /metrics should return prometheus metrics",
+          "status": "passed",
+          "duration_ms": 14
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "System Endpoints",
+          "title": "GET /status should return system status including services and environment",
+          "status": "passed",
+          "duration_ms": 20
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Authentication & Tasks Flow",
+          "title": "POST /api/auth/register should create a new user",
+          "status": "passed",
+          "duration_ms": 140
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Authentication & Tasks Flow",
+          "title": "POST /api/auth/login should return a token",
+          "status": "passed",
+          "duration_ms": 94
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Authentication & Tasks Flow",
+          "title": "POST /api/tasks should create a task when authenticated",
+          "status": "passed",
+          "duration_ms": 15
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Authentication & Tasks Flow",
+          "title": "GET /api/tasks should retrieve user tasks",
+          "status": "passed",
+          "duration_ms": 13
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Webhook Authentication & Validation",
+          "title": "POST /api/incidents/webhook should reject requests without Authorization header (401)",
+          "status": "passed",
+          "duration_ms": 4
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Webhook Authentication & Validation",
+          "title": "POST /api/incidents/webhook should reject requests with invalid bearer token (403)",
+          "status": "passed",
+          "duration_ms": 5
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Webhook Authentication & Validation",
+          "title": "POST /api/incidents/webhook should reject malformed payloads missing alerts array (400)",
+          "status": "passed",
+          "duration_ms": 7
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Webhook Alert Processing & Idempotency",
+          "title": "should ingest firing alert and create new incident with timeline event",
+          "status": "passed",
+          "duration_ms": 45
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Webhook Alert Processing & Idempotency",
+          "title": "should idempotently handle duplicate/retried firing alert without creating duplicate incidents or events",
+          "status": "passed",
+          "duration_ms": 22
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Webhook Alert Processing & Idempotency",
+          "title": "should handle resolved alert notification and mark incident resolved",
+          "status": "passed",
+          "duration_ms": 21
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Webhook Alert Processing & Idempotency",
+          "title": "should reopen a previously resolved incident if the same fingerprint fires again",
+          "status": "passed",
+          "duration_ms": 14
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Webhook Alert Processing & Idempotency",
+          "title": "should handle simultaneous concurrent duplicate firing alerts without duplicate incidents or events",
+          "status": "passed",
+          "duration_ms": 197
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Webhook Alert Processing & Idempotency",
+          "title": "should keep acknowledged status when duplicate firing alerts arrive",
+          "status": "passed",
+          "duration_ms": 45
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Webhook Alert Processing & Idempotency",
+          "title": "should correctly resolve an acknowledged incident upon receiving a resolved notification",
+          "status": "passed",
+          "duration_ms": 49
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Incident Management API Endpoints",
+          "title": "GET /api/incidents should support filtering by status and severity",
+          "status": "passed",
+          "duration_ms": 8
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Incident Management API Endpoints",
+          "title": "PATCH /api/incidents/:id should allow acknowledging an incident",
+          "status": "passed",
+          "duration_ms": 13
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Incident Management API Endpoints",
+          "title": "GET /api/incidents/stats should return accurate status and severity counts",
+          "status": "passed",
+          "duration_ms": 4
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › AI & Diagnostic Root Cause Analysis (Phase 9C)",
+          "title": "POST /api/incidents/:id/analyze should reject unauthenticated requests",
+          "status": "passed",
+          "duration_ms": 2
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › AI & Diagnostic Root Cause Analysis (Phase 9C)",
+          "title": "POST /api/incidents/:id/analyze should reject invalid incident ID",
+          "status": "passed",
+          "duration_ms": 3
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › AI & Diagnostic Root Cause Analysis (Phase 9C)",
+          "title": "POST /api/incidents/:id/analyze should return 404 for non-existent incident",
+          "status": "passed",
+          "duration_ms": 6
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › AI & Diagnostic Root Cause Analysis (Phase 9C)",
+          "title": "POST /api/incidents/:id/analyze should generate and store root cause analysis with evidence",
+          "status": "passed",
+          "duration_ms": 35
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › AI & Diagnostic Root Cause Analysis (Phase 9C)",
+          "title": "GET /api/incidents/:id/analysis should retrieve the latest stored analysis",
+          "status": "passed",
+          "duration_ms": 5
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › AI & Diagnostic Root Cause Analysis (Phase 9C)",
+          "title": "GET /api/incidents/:id/analysis should return null analysis when none generated yet",
+          "status": "passed",
+          "duration_ms": 17
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › AI & Diagnostic Root Cause Analysis (Phase 9C)",
+          "title": "GET /api/analysis should list recent analyses across incidents",
+          "status": "passed",
+          "duration_ms": 5
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Controlled Self-Healing & Remediation (Phase 9D)",
+          "title": "POST /api/incidents/:id/remediate should reject unauthenticated requests",
+          "status": "passed",
+          "duration_ms": 5
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Controlled Self-Healing & Remediation (Phase 9D)",
+          "title": "POST /api/incidents/:id/remediate should reject without explicit user approval",
+          "status": "passed",
+          "duration_ms": 4
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Controlled Self-Healing & Remediation (Phase 9D)",
+          "title": "POST /api/incidents/:id/remediate should reject unauthorized action",
+          "status": "passed",
+          "duration_ms": 4
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Controlled Self-Healing & Remediation (Phase 9D)",
+          "title": "POST /api/incidents/:id/remediate should reject unauthorized target deployment",
+          "status": "passed",
+          "duration_ms": 3
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Controlled Self-Healing & Remediation (Phase 9D)",
+          "title": "POST /api/incidents/:id/remediate should reject unauthorized namespace",
+          "status": "passed",
+          "duration_ms": 5
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Controlled Self-Healing & Remediation (Phase 9D)",
+          "title": "POST /api/incidents/:id/remediate should reject remediation on resolved incident",
+          "status": "passed",
+          "duration_ms": 19
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Controlled Self-Healing & Remediation (Phase 9D)",
+          "title": "POST /api/incidents/:id/remediate should execute remediation with simulated k8s recovery",
+          "status": "passed",
+          "duration_ms": 14
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Controlled Self-Healing & Remediation (Phase 9D)",
+          "title": "POST /api/incidents/:id/remediate should enforce cooldown on subsequent requests",
+          "status": "passed",
+          "duration_ms": 6
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Controlled Self-Healing & Remediation (Phase 9D)",
+          "title": "POST /api/incidents/:id/remediate should reject concurrent requests when execution is in progress",
+          "status": "passed",
+          "duration_ms": 7
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Controlled Self-Healing & Remediation (Phase 9D)",
+          "title": "POST /api/incidents/:id/remediate should record failure if readiness probe fails",
+          "status": "passed",
+          "duration_ms": 10
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Controlled Self-Healing & Remediation (Phase 9D)",
+          "title": "GET /api/incidents/:id/remediations should return remediation history for the incident",
+          "status": "passed",
+          "duration_ms": 5
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Controlled Self-Healing & Remediation (Phase 9D)",
+          "title": "GET /api/remediations should list all remediations",
+          "status": "passed",
+          "duration_ms": 7
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Controlled Self-Healing & Remediation (Phase 9D)",
+          "title": "GET /api/remediations/:id should return remediation details",
+          "status": "passed",
+          "duration_ms": 15
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Phase 11C Registration Invite Code & Public API Security",
+          "title": "GET /api/auth/config exposes invite_required boolean without leaking secrets",
+          "status": "passed",
+          "duration_ms": 8
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Phase 11C Registration Invite Code & Public API Security",
+          "title": "rejects cloud registration with missing or incorrect invite code (403)",
+          "status": "passed",
+          "duration_ms": 8
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Phase 11C Registration Invite Code & Public API Security",
+          "title": "allows cloud registration with valid invite code and subsequent login without invite code",
+          "status": "passed",
+          "duration_ms": 167
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Phase 11C Registration Invite Code & Public API Security",
+          "title": "blocks unauthenticated access to protected APIs and cloud diagnostics while keeping /health & /ready public",
+          "status": "passed",
+          "duration_ms": 102
+        },
+        {
+          "suite": "tests/api.test.js",
+          "group": "Incident Management & Alertmanager Webhook Flow › Phase 11C Registration Invite Code & Public API Security",
+          "title": "handles concurrent serverless cold-start requests via Vercel entry point cleanly",
+          "status": "passed",
+          "duration_ms": 52
+        }
+      ]
+    },
+    {
+      "name": "tests/cloudConfig.test.js",
+      "status": "passed",
+      "duration_ms": 603,
+      "passed": 24,
+      "failed": 0,
+      "skipped": 0,
+      "total": 24,
+      "tests": [
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › JWT Security & Consistency",
+          "title": "rejects missing JWT_SECRET in cloud deployment",
+          "status": "passed",
+          "duration_ms": 7
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › JWT Security & Consistency",
+          "title": "rejects missing JWT_SECRET in production mode",
+          "status": "passed",
+          "duration_ms": 2
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › JWT Security & Consistency",
+          "title": "rejects placeholder JWT_SECRET in cloud deployment",
+          "status": "passed",
+          "duration_ms": 1
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › JWT Security & Consistency",
+          "title": "accepts strong JWT_SECRET and strong REGISTRATION_INVITE_CODE in cloud production",
+          "status": "passed",
+          "duration_ms": 1
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › JWT Security & Consistency",
+          "title": "rejects missing, placeholder, or short REGISTRATION_INVITE_CODE in cloud mode",
+          "status": "passed",
+          "duration_ms": 6
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › JWT Security & Consistency",
+          "title": "uses consistent secret for signing and verifying tokens",
+          "status": "passed",
+          "duration_ms": 1
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › CORS Policy & Preflight Handling",
+          "title": "allows configured Vercel origins (normalizing trailing slashes) and handles preflight OPTIONS",
+          "status": "passed",
+          "duration_ms": 12
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › CORS Policy & Preflight Handling",
+          "title": "rejects unpermitted origins in cloud deployment with 403",
+          "status": "passed",
+          "duration_ms": 4
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › CORS Policy & Preflight Handling",
+          "title": "permits server-to-server requests without an Origin header (e.g. webhooks/probes)",
+          "status": "passed",
+          "duration_ms": 4
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › CORS Policy & Preflight Handling",
+          "title": "preserves open local CORS when CORS_ORIGIN is unset outside cloud mode",
+          "status": "passed",
+          "duration_ms": 4
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › CORS Policy & Preflight Handling",
+          "title": "parses comma-separated origins cleanly",
+          "status": "passed",
+          "duration_ms": 1
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › PostgreSQL Connection Configuration (No Live DB Required)",
+          "title": "preserves connectionString with sslmode=require without setting rejectUnauthorized: false",
+          "status": "passed",
+          "duration_ms": 0
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › PostgreSQL Connection Configuration (No Live DB Required)",
+          "title": "supports optional DATABASE_SSL=true with verified TLS (not rejectUnauthorized: false)",
+          "status": "passed",
+          "duration_ms": 0
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › PostgreSQL Connection Configuration (No Live DB Required)",
+          "title": "preserves non-SSL local Docker/Kubernetes URLs when DATABASE_SSL is unset",
+          "status": "passed",
+          "duration_ms": 0
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › PostgreSQL Connection Configuration (No Live DB Required)",
+          "title": "applies conservative connection pooling limits in Vercel serverless runtime",
+          "status": "passed",
+          "duration_ms": 0
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › Cloud Environment & Unavailable Infrastructure Handling",
+          "title": "detects cloud deployment via VERCEL=1, DEPLOYMENT_ENV=cloud, or RENDER=true",
+          "status": "passed",
+          "duration_ms": 1
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › Cloud Environment & Unavailable Infrastructure Handling",
+          "title": "exports Express app cleanly from Vercel entry point backend/index.js without binding a port",
+          "status": "passed",
+          "duration_ms": 4
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › Cloud Environment & Unavailable Infrastructure Handling",
+          "title": "reports Kubernetes unavailable when no in-cluster token or API URL exists",
+          "status": "passed",
+          "duration_ms": 1
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › Cloud Environment & Unavailable Infrastructure Handling",
+          "title": "reports Prometheus unavailable in standalone cloud mode when PROMETHEUS_URL is unset",
+          "status": "passed",
+          "duration_ms": 0
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › Cloud Environment & Unavailable Infrastructure Handling",
+          "title": "recovers cleanly when ensureInitialized encounters a transient DB failure",
+          "status": "passed",
+          "duration_ms": 1
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › Phase 12H Environment Runtime, Remediation Capability & RCA Evidence Honesty",
+          "title": "reports dynamic runtime metadata and remediation availability in /api/system/status",
+          "status": "passed",
+          "duration_ms": 2
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › Phase 12H Environment Runtime, Remediation Capability & RCA Evidence Honesty",
+          "title": "reports remediation available when Kubernetes connectivity is verified",
+          "status": "passed",
+          "duration_ms": 7
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › Phase 12H Environment Runtime, Remediation Capability & RCA Evidence Honesty",
+          "title": "frames rule-based RCA as alert-derived hypothesis without unmeasured threshold claims when Prometheus is unavailable",
+          "status": "passed",
+          "duration_ms": 3
+        },
+        {
+          "suite": "tests/cloudConfig.test.js",
+          "group": "Phase 11B Cloud Compatibility & Security Configuration › Phase 12H Environment Runtime, Remediation Capability & RCA Evidence Honesty",
+          "title": "includes measured metrics and higher confidence when Prometheus telemetry is available",
+          "status": "passed",
+          "duration_ms": 1
+        }
+      ]
+    }
+  ]
+}

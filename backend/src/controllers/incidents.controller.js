@@ -74,6 +74,16 @@ const handleWebhook = async (req, res, next) => {
         );
         const existing = existingRes.rows[0];
 
+        // Never let webhook ingestion overwrite or deduplicate private application monitoring incidents
+        if (existing && existing.application_id !== null) {
+          await client.query('COMMIT');
+          continue;
+        }
+        if (fingerprint.startsWith('appmon-')) {
+          await client.query('COMMIT');
+          continue;
+        }
+
         if (alertStatus === 'firing') {
           if (!existing) {
             // New incident - atomic insert with ON CONFLICT safety
@@ -204,7 +214,7 @@ const getIncidents = async (req, res, next) => {
 
     const { status, severity, search } = req.query;
 
-    const conditions = [];
+    const conditions = ['application_id IS NULL'];
     const params = [];
     let paramIndex = 1;
 
@@ -274,6 +284,7 @@ const getIncidentStats = async (req, res, next) => {
         COUNT(*) FILTER (WHERE severity = 'warning') AS warning,
         COUNT(*) FILTER (WHERE severity = 'info') AS info
       FROM incidents
+      WHERE application_id IS NULL
     `);
 
     const row = result.rows[0];
@@ -304,7 +315,10 @@ const getIncidentById = async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    const incidentRes = await pool.query('SELECT * FROM incidents WHERE id = $1', [id]);
+    const incidentRes = await pool.query(
+      'SELECT * FROM incidents WHERE id = $1 AND application_id IS NULL',
+      [id]
+    );
     if (incidentRes.rows.length === 0) {
       return res.status(404).json({ error: { message: 'Incident not found', status: 404 } });
     }
@@ -339,7 +353,10 @@ const updateIncidentStatus = async (req, res, next) => {
       });
     }
 
-    const checkRes = await pool.query('SELECT * FROM incidents WHERE id = $1', [id]);
+    const checkRes = await pool.query(
+      'SELECT * FROM incidents WHERE id = $1 AND application_id IS NULL',
+      [id]
+    );
     if (checkRes.rows.length === 0) {
       return res.status(404).json({ error: { message: 'Incident not found', status: 404 } });
     }

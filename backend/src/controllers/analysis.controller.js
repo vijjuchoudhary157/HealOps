@@ -17,8 +17,11 @@ const triggerAnalysis = async (req, res, next) => {
   }
 
   try {
-    // 1. Retrieve incident
-    const incidentRes = await pool.query('SELECT * FROM incidents WHERE id = $1', [incidentId]);
+    // 1. Retrieve shared workspace incident (private application incidents use /api/monitoring/incidents/:id/analyze)
+    const incidentRes = await pool.query(
+      'SELECT * FROM incidents WHERE id = $1 AND application_id IS NULL',
+      [incidentId]
+    );
     if (incidentRes.rows.length === 0) {
       return res.status(404).json({
         error: { message: `Incident with ID ${incidentId} not found`, status: 404 }
@@ -107,8 +110,11 @@ const getIncidentAnalysis = async (req, res, next) => {
   }
 
   try {
-    // Check incident existence
-    const incidentRes = await pool.query('SELECT * FROM incidents WHERE id = $1', [incidentId]);
+    // Check shared incident existence
+    const incidentRes = await pool.query(
+      'SELECT * FROM incidents WHERE id = $1 AND application_id IS NULL',
+      [incidentId]
+    );
     if (incidentRes.rows.length === 0) {
       return res.status(404).json({
         error: { message: `Incident with ID ${incidentId} not found`, status: 404 }
@@ -163,6 +169,7 @@ const getAllAnalyses = async (req, res, next) => {
               i.fingerprint
        FROM incident_analyses a
        JOIN incidents i ON a.incident_id = i.id
+       WHERE i.application_id IS NULL
        ORDER BY a.created_at DESC
        LIMIT 50`
     );

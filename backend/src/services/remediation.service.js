@@ -112,6 +112,12 @@ async function executeRemediation({
   }
   const incident = incidentRes.rows[0];
 
+  if (incident.application_id !== null || incident.incident_source === 'application_monitor') {
+    const err = new Error('Kubernetes remediation cannot be executed for HTTP application monitoring incidents');
+    err.statusCode = 403;
+    throw err;
+  }
+
   if (incident.status === 'resolved') {
     const err = new Error('Cannot execute remediation on a resolved incident');
     err.statusCode = 400;

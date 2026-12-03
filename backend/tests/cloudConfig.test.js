@@ -265,13 +265,16 @@ describe('Phase 11B Cloud Compatibility & Security Configuration', () => {
         .mockRejectedValueOnce(new Error('Neon cold start timeout'))
         .mockResolvedValueOnce({
           rows: REQUIRED_TABLES.map(t => ({ table_name: t })),
+        })
+        .mockResolvedValueOnce({
+          rows: [{ '?column?': 1 }],
         });
 
       try {
         await expect(ensureInitialized()).rejects.toThrow('Neon cold start timeout');
         // Second call must retry and succeed instead of staying poisoned
         await expect(ensureInitialized()).resolves.toBeUndefined();
-        expect(querySpy).toHaveBeenCalledTimes(2);
+        expect(querySpy).toHaveBeenCalledTimes(3);
       } finally {
         querySpy.mockRestore();
         resetInitState();

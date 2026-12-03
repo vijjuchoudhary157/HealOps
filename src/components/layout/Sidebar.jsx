@@ -71,6 +71,8 @@ export default function Sidebar() {
 
   const navItems = [
     { name: 'Dashboard', path: '/dashboard', icon: 'dashboard' },
+    { name: 'Applications', path: '/applications', icon: 'language' },
+    { name: 'Monitoring', path: '/monitoring', icon: 'monitoring' },
     { name: 'Tasks', path: '/tasks', icon: 'check_box' },
     { name: 'Test Results', path: '/test-results', icon: 'science' },
     {

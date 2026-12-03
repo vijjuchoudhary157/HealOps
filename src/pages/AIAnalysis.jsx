@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { incidentsAPI, analysisAPI, remediationAPI, systemAPI } from '../services/api';
+import { incidentsAPI, analysisAPI, remediationAPI, systemAPI, monitoringAPI } from '../services/api';
 import { notifyIncidentsUpdated } from '../utils/polling';
 
 export default function AIAnalysis() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const analysisSource = searchParams.get('source') === 'monitoring' ? 'monitoring' : 'shared';
 
   const [incidents, setIncidents] = useState([]);
   const [selectedIncidentId, setSelectedIncidentId] = useState(null);
@@ -57,7 +58,9 @@ export default function AIAnalysis() {
   const fetchIncidentsList = useCallback(async () => {
     try {
       setLoadingIncidents(true);
-      const data = await incidentsAPI.getAll({ limit: 50 });
+      const data = analysisSource === 'monitoring'
+        ? await monitoringAPI.getIncidents({ limit: 50 })
+        : await incidentsAPI.getAll({ limit: 50 });
       const list = data.incidents || [];
       setIncidents(list);
 
@@ -74,7 +77,12 @@ export default function AIAnalysis() {
         }
       } else if (list.length > 0) {
         setSelectedIncidentId(list[0].id);
-        setSearchParams({ incidentId: list[0].id.toString() }, { replace: true });
+        setSearchParams(
+          analysisSource === 'monitoring'
+            ? { source: 'monitoring', incidentId: list[0].id.toString() }
+            : { incidentId: list[0].id.toString() },
+          { replace: true }
+        );
       } else {
         setSelectedIncidentId(null);
         setSelectedIncident(null);
@@ -87,7 +95,7 @@ export default function AIAnalysis() {
     } finally {
       setLoadingIncidents(false);
     }
-  }, [searchParams, setSearchParams]);
+  }, [analysisSource, searchParams, setSearchParams]);
 
   useEffect(() => {
     fetchIncidentsList();
@@ -103,7 +111,9 @@ export default function AIAnalysis() {
     try {
       setLoadingAnalysis(true);
       setError('');
-      const data = await analysisAPI.getIncidentAnalysis(id);
+      const data = analysisSource === 'monitoring'
+        ? await monitoringAPI.getIncidentAnalysis(id)
+        : await analysisAPI.getIncidentAnalysis(id);
       setSelectedIncident(data.incident || null);
       setAnalysis(data.analysis || null);
     } catch (err) {
@@ -114,7 +124,7 @@ export default function AIAnalysis() {
     } finally {
       setLoadingAnalysis(false);
     }
-  }, []);
+  }, [analysisSource]);
 
   useEffect(() => {
     if (selectedIncidentId) {
@@ -122,9 +132,13 @@ export default function AIAnalysis() {
     }
   }, [selectedIncidentId, fetchAnalysisForIncident]);
 
-  // 3. Fetch remediations for currently selected incident
+  // 3. Fetch remediations for currently selected incident (shared Kubernetes/webhook incidents only)
   const fetchRemediationsForIncident = useCallback(async (id) => {
-    if (!id) return;
+    if (!id || analysisSource === 'monitoring') {
+      setRemediations([]);
+      setCooldownSeconds(0);
+      return;
+    }
     try {
       setLoadingRemediations(true);
       const data = await remediationAPI.getIncidentRemediations(id);
@@ -194,7 +208,9 @@ export default function AIAnalysis() {
     try {
       setAnalyzing(true);
       setError('');
-      const data = await analysisAPI.analyzeIncident(selectedIncidentId);
+      const data = analysisSource === 'monitoring'
+        ? await monitoringAPI.analyzeIncident(selectedIncidentId)
+        : await analysisAPI.analyzeIncident(selectedIncidentId);
       setAnalysis(data.analysis);
       if (data.incident) {
         setSelectedIncident(prev => ({ ...prev, ...data.incident }));
@@ -258,11 +274,23 @@ export default function AIAnalysis() {
       setSelectedIncident(null);
       setAnalysis(null);
       setRemediations([]);
-      setSearchParams({});
+      setSearchParams(analysisSource === 'monitoring' ? { source: 'monitoring' } : {});
       return;
     }
     setSelectedIncidentId(id);
-    setSearchParams({ incidentId: id.toString() });
+    setSearchParams(
+      analysisSource === 'monitoring'
+        ? { source: 'monitoring', incidentId: id.toString() }
+        : { incidentId: id.toString() }
+    );
+  };
+
+  const handleSwitchSource = (nextSource) => {
+    setSelectedIncidentId(null);
+    setSelectedIncident(null);
+    setAnalysis(null);
+    setRemediations([]);
+    setSearchParams(nextSource === 'monitoring' ? { source: 'monitoring' } : {});
   };
 
   const formatDateTime = (isoStr) => {
@@ -377,6 +405,31 @@ export default function AIAnalysis() {
 
         {/* Executive Action Controls & Incident Selector */}
         <div className="flex flex-wrap items-center gap-space-sm">
+          <div className="flex items-center bg-surface-container-low p-1 rounded border border-outline-variant/30">
+            <button
+              type="button"
+              onClick={() => handleSwitchSource('shared')}
+              className={`px-2.5 py-1 rounded font-label-code-sm text-label-code-sm transition-all ${
+                analysisSource === 'shared'
+                  ? 'bg-primary-container text-on-primary font-bold'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              Cluster / Webhook
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchSource('monitoring')}
+              className={`px-2.5 py-1 rounded font-label-code-sm text-label-code-sm transition-all ${
+                analysisSource === 'monitoring'
+                  ? 'bg-primary-container text-on-primary font-bold'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              My Monitored Apps
+            </button>
+          </div>
+
           {/* Incident Selector Dropdown */}
           <div className="flex items-center gap-2 bg-surface-container px-3 py-1.5 rounded border border-outline-variant/30">
             <span className="font-label-code-sm text-label-code-sm text-outline">Target:</span>
@@ -551,19 +604,19 @@ export default function AIAnalysis() {
             <div className="md:col-span-3 xl:col-span-3 bg-surface-container p-space-md rounded flex items-center justify-between shadow-md relative">
               <div className="flex flex-col justify-center">
                 <span className="font-label-code-sm text-label-code-sm uppercase tracking-wider text-outline font-semibold">
-                  Diagnostic Confidence
+                  Diagnostic Basis
                 </span>
                 <div className="flex items-baseline gap-1 mt-1">
-                  <span className="font-label-code-lg text-headline-xl text-primary font-bold tracking-tight">
+                  <span className="font-label-code-md text-headline-md text-primary font-bold tracking-tight">
                     {analysis.confidence}
                   </span>
                 </div>
                 <span className="font-body-sm text-body-sm text-on-surface-variant mt-1">
-                  {analysis.evidence?.corroborating_metrics?.length || 0} Telemetry Corroborations
+                  {analysis.evidence?.corroborating_metrics?.length || 0} Recorded Observation(s)
                 </span>
               </div>
 
-              <div className="relative flex items-center justify-center">
+              <div className="relative flex items-center justify-center shrink-0">
                 <svg className="w-16 h-16 transform -rotate-90" viewBox="0 0 36 36">
                   <path
                     className="text-surface-container-high"
@@ -572,18 +625,20 @@ export default function AIAnalysis() {
                     stroke="currentColor"
                     strokeWidth="3.5"
                   ></path>
-                  <path
-                    className="text-secondary drop-shadow-[0_0_6px_rgba(76,215,246,0.5)]"
-                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeDasharray={`${confidenceScore}, 100`}
-                    strokeLinecap="round"
-                    strokeWidth="3.5"
-                  ></path>
+                  {confidenceScore > 0 && (
+                    <path
+                      className="text-secondary drop-shadow-[0_0_6px_rgba(76,215,246,0.5)]"
+                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeDasharray={`${confidenceScore}, 100`}
+                      strokeLinecap="round"
+                      strokeWidth="3.5"
+                    ></path>
+                  )}
                 </svg>
-                <span className="absolute font-label-code-sm text-label-code-sm text-secondary font-bold">
-                  {confidenceScore}%
+                <span className="absolute font-label-code-sm text-[11px] text-secondary font-bold">
+                  {confidenceScore > 0 ? `${confidenceScore}%` : 'HTTP'}
                 </span>
               </div>
             </div>
@@ -663,7 +718,9 @@ export default function AIAnalysis() {
                 <div className="bg-surface-container-lowest rounded p-space-md font-label-code-sm text-label-code-sm text-on-surface flex flex-col gap-3">
                   <div className="flex flex-col gap-1.5">
                     <span className="text-[11px] text-outline uppercase font-semibold">
-                      Measured Infrastructure Facts (Prometheus)
+                      {analysisSource === 'monitoring' || analysis.evidence?.evidence_classification === 'measured_http_monitoring'
+                        ? 'Measured HTTP Probe Facts'
+                        : 'Measured Infrastructure Facts (Prometheus)'}
                     </span>
                     {hasMeasuredTelemetry ? (
                       <>
@@ -686,6 +743,20 @@ export default function AIAnalysis() {
                       </div>
                     )}
                   </div>
+
+                  {analysis.evidence?.unverified_hypotheses && analysis.evidence.unverified_hypotheses.length > 0 && (
+                    <div className="pt-2 border-t border-outline-variant/15 flex flex-col gap-1.5">
+                      <span className="text-[11px] text-[#f59e0b] uppercase font-semibold">
+                        Unverified Hypotheses (External Probe Limitations)
+                      </span>
+                      {analysis.evidence.unverified_hypotheses.map((hyp, idx) => (
+                        <div key={`hyp-${idx}`} className="flex items-start gap-2 text-on-surface-variant text-label-code-sm">
+                          <span className="material-symbols-outlined text-[14px] text-[#f59e0b] mt-0.5">help</span>
+                          <span>{hyp}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {analysis.evidence?.alert_trigger_context && analysis.evidence.alert_trigger_context.length > 0 && (
                     <div className="pt-2 border-t border-outline-variant/15 flex flex-col gap-1.5">
@@ -736,7 +807,25 @@ export default function AIAnalysis() {
 
             {/* RIGHT COLUMN: Remediation Control & Recommended Actions (5 Cols) */}
             <div className="xl:col-span-5 flex flex-col gap-space-lg">
-              {/* 1. Controlled Self-Healing & Remediation Engine (Phase 9D) */}
+              {analysisSource === 'monitoring' || selectedIncident?.application_id ? (
+                <div className="bg-surface-container rounded p-space-md shadow-md flex flex-col border border-outline-variant/30 gap-2">
+                  <div className="flex items-center justify-between pb-space-sm border-b border-outline-variant/20 gap-2">
+                    <div className="flex items-center gap-space-xs">
+                      <span className="material-symbols-outlined text-[20px] text-outline">policy</span>
+                      <h3 className="font-headline-md text-headline-md text-on-surface font-semibold">
+                        Remediation Scope Notice
+                      </h3>
+                    </div>
+                    <span className="px-2 py-0.5 rounded font-label-code-sm text-[11px] bg-surface-container-high text-outline font-bold uppercase">
+                      Not Applicable
+                    </span>
+                  </div>
+                  <p className="font-body-sm text-body-sm text-on-surface-variant leading-relaxed">
+                    Kubernetes deployment restart remediation (<code className="font-mono text-secondary">restart_deployment</code>) does not apply to external HTTPS application monitoring incidents and cannot execute against unrelated workloads. Review the measured HTTP observations above and remediate on the origin host or target platform.
+                  </p>
+                </div>
+              ) : (
+              /* 1. Controlled Self-Healing & Remediation Engine (Phase 9D) */
               <div className="bg-surface-container rounded p-space-md shadow-md flex flex-col border border-primary/20">
                 <div className="flex items-center justify-between pb-space-sm mb-space-sm border-b border-outline-variant/20 gap-2">
                   <div className="flex items-center gap-space-xs">
@@ -900,6 +989,7 @@ export default function AIAnalysis() {
                   </button>
                 </div>
               </div>
+              )}
 
               {/* 2. Recommended Corrective Actions */}
               <div className="bg-surface-container rounded p-space-md shadow-md flex flex-col">
@@ -976,7 +1066,8 @@ export default function AIAnalysis() {
             </div>
           </div>
 
-          {/* Remediation Audit History (Phase 9D Full Width Section) */}
+          {/* Remediation Audit History (Phase 9D Full Width Section - Shared Cluster Incidents Only) */}
+          {analysisSource !== 'monitoring' && !selectedIncident?.application_id && (
           <div className="bg-surface-container rounded p-space-md shadow-md flex flex-col mt-space-lg">
             <div className="flex items-center justify-between pb-space-sm mb-space-sm border-b border-outline-variant/20">
               <div className="flex items-center gap-space-xs">
@@ -1061,6 +1152,7 @@ export default function AIAnalysis() {
               </div>
             )}
           </div>
+          )}
         </div>
       )}
 

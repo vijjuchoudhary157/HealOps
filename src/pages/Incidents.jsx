@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { incidentsAPI, systemAPI } from '../services/api';
+import { incidentsAPI, monitoringAPI, systemAPI } from '../services/api';
 import { notifyIncidentsUpdated } from '../utils/polling';
 
 export default function Incidents() {
   const navigate = useNavigate();
+  const [incidentSource, setIncidentSource] = useState('shared');
   const [incidents, setIncidents] = useState([]);
   const [stats, setStats] = useState({ total: 0, by_status: {}, by_severity: {} });
   const [systemStatus, setSystemStatus] = useState(null);
@@ -27,12 +28,19 @@ export default function Incidents() {
 
   const fetchStats = useCallback(async () => {
     try {
-      const data = await incidentsAPI.getStats();
-      setStats(data);
+      if (incidentSource === 'monitoring') {
+        const ov = await monitoringAPI.getOverview();
+        if (ov?.incidents_summary) {
+          setStats(ov.incidents_summary);
+        }
+      } else {
+        const data = await incidentsAPI.getStats();
+        setStats(data);
+      }
     } catch (err) {
       console.error('Failed to load incident stats:', err);
     }
-  }, []);
+  }, [incidentSource]);
 
   const fetchSystemContext = useCallback(async () => {
     try {
@@ -49,13 +57,16 @@ export default function Incidents() {
     try {
       setLoading(true);
       setError('');
-      const data = await incidentsAPI.getAll({
+      const params = {
         page,
         limit: 10,
         status: statusFilter,
         severity: severityFilter,
         search: search.trim() || undefined,
-      });
+      };
+      const data = incidentSource === 'monitoring'
+        ? await monitoringAPI.getIncidents(params)
+        : await incidentsAPI.getAll(params);
       setIncidents(data.incidents || []);
       setPagination(data.pagination || { total: 0, totalPages: 1, limit: 10 });
     } catch (err) {
@@ -64,7 +75,7 @@ export default function Incidents() {
       inFlightRef.current = false;
       setLoading(false);
     }
-  }, [page, statusFilter, severityFilter, search]);
+  }, [incidentSource, page, statusFilter, severityFilter, search]);
 
   useEffect(() => {
     fetchStats();
@@ -79,7 +90,9 @@ export default function Incidents() {
     try {
       setLoadingDetail(true);
       setSelectedIncident(null);
-      const data = await incidentsAPI.getById(incidentId);
+      const data = incidentSource === 'monitoring'
+        ? await monitoringAPI.getIncidentById(incidentId)
+        : await incidentsAPI.getById(incidentId);
       setSelectedIncident(data.incident);
       setTimeline(data.timeline || []);
     } catch (err) {
@@ -92,7 +105,9 @@ export default function Incidents() {
   const handleUpdateStatus = async (id, newStatus) => {
     try {
       setActionInProgress(true);
-      const updated = await incidentsAPI.updateStatus(id, newStatus);
+      const updated = incidentSource === 'monitoring'
+        ? await monitoringAPI.updateIncidentStatus(id, newStatus)
+        : await incidentsAPI.updateStatus(id, newStatus);
 
       // Update in table list
       setIncidents(prev => prev.map(inc => inc.id === id ? updated.incident : inc));
@@ -101,7 +116,9 @@ export default function Incidents() {
       if (selectedIncident && selectedIncident.id === id) {
         setSelectedIncident(updated.incident);
         // Refresh timeline
-        const detailData = await incidentsAPI.getById(id);
+        const detailData = incidentSource === 'monitoring'
+          ? await monitoringAPI.getIncidentById(id)
+          : await incidentsAPI.getById(id);
         setTimeline(detailData.timeline || []);
       }
 
@@ -185,7 +202,29 @@ export default function Incidents() {
           </p>
         </div>
 
-        <div className="flex items-center gap-space-sm self-start lg:self-center">
+        <div className="flex items-center gap-space-sm self-start lg:self-center flex-wrap">
+          <div className="flex items-center bg-surface-container-low p-1 rounded-lg border border-outline-variant/25">
+            <button
+              onClick={() => { setIncidentSource('shared'); setPage(1); }}
+              className={`px-3 py-1 rounded font-label-code-sm text-label-code-sm transition-all ${
+                incidentSource === 'shared'
+                  ? 'bg-primary-container text-on-primary font-bold'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              Cluster &amp; Webhook Incidents
+            </button>
+            <button
+              onClick={() => { setIncidentSource('monitoring'); setPage(1); }}
+              className={`px-3 py-1 rounded font-label-code-sm text-label-code-sm transition-all ${
+                incidentSource === 'monitoring'
+                  ? 'bg-primary-container text-on-primary font-bold'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              My Application Incidents
+            </button>
+          </div>
           <button
             className="flex items-center gap-space-xs px-space-md py-1.5 rounded bg-surface-container text-on-surface hover:bg-surface-container-high transition-all shadow-sm disabled:opacity-60"
             disabled={loading}
@@ -688,18 +727,26 @@ export default function Incidents() {
                   )}
                   <button
                     className="px-space-md py-1.5 rounded bg-primary/20 text-primary hover:bg-primary/30 font-label-code-md text-label-code-md font-semibold flex items-center gap-1.5 transition-all border border-primary/40 shadow-sm"
-                    onClick={() => navigate(`/ai-analysis?incidentId=${selectedIncident.id}`)}
+                    onClick={() =>
+                      navigate(
+                        incidentSource === 'monitoring'
+                          ? `/ai-analysis?source=monitoring&incidentId=${selectedIncident.id}`
+                          : `/ai-analysis?incidentId=${selectedIncident.id}`
+                      )
+                    }
                   >
                     <span className="material-symbols-outlined text-[16px]">psychology</span>
                     <span>Root Cause Analysis</span>
                   </button>
-                  <button
-                    className="px-space-md py-1.5 rounded bg-primary text-on-primary hover:bg-primary/90 font-label-code-md text-label-code-md font-semibold flex items-center gap-1.5 transition-all shadow-sm"
-                    onClick={() => navigate(`/ai-analysis?incidentId=${selectedIncident.id}`)}
-                  >
-                    <span className="material-symbols-outlined text-[16px]">healing</span>
-                    <span>Self-Healing</span>
-                  </button>
+                  {incidentSource !== 'monitoring' && (
+                    <button
+                      className="px-space-md py-1.5 rounded bg-primary text-on-primary hover:bg-primary/90 font-label-code-md text-label-code-md font-semibold flex items-center gap-1.5 transition-all shadow-sm"
+                      onClick={() => navigate(`/ai-analysis?incidentId=${selectedIncident.id}`)}
+                    >
+                      <span className="material-symbols-outlined text-[16px]">healing</span>
+                      <span>Self-Healing</span>
+                    </button>
+                  )}
                 </div>
 
                 <button

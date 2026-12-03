@@ -18,6 +18,10 @@ const tasksRoutes = require('./routes/tasks.routes');
 const incidentsRoutes = require('./routes/incidents.routes');
 const analysisRoutes = require('./routes/analysis.routes');
 const remediationRoutes = require('./routes/remediation.routes');
+const applicationsRoutes = require('./routes/applications.routes');
+const monitoringRoutes = require('./routes/monitoring.routes');
+const demoTargetRoutes = require('./routes/demoTarget.routes');
+const { getWellKnownVerification } = require('./controllers/demoTarget.controller');
 
 const app = express();
 
@@ -47,7 +51,7 @@ function buildCorsOptions(env = process.env) {
       return callback(err);
     },
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Demo-Control-Secret'],
     credentials: true,
     optionsSuccessStatus: 204,
   };
@@ -81,6 +85,10 @@ app.use('/api/tasks', tasksRoutes);
 app.use('/api/incidents', incidentsRoutes);
 app.use('/api/analysis', analysisRoutes);
 app.use('/api/remediations', remediationRoutes);
+app.use('/api/applications', applicationsRoutes);
+app.use('/api/monitoring', monitoringRoutes);
+app.use('/api/demo-target', demoTargetRoutes);
+app.get('/.well-known/healops-verification.txt', getWellKnownVerification);
 
 // 404 Handler
 app.use((req, res, next) => {

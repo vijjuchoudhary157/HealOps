@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { incidentsAPI, tasksAPI, remediationAPI, systemAPI } from '../services/api';
+import { incidentsAPI, tasksAPI, remediationAPI, systemAPI, monitoringAPI } from '../services/api';
 import { useSmartPolling } from '../utils/polling';
 import { getEnvironmentDisplay } from '../utils/environment';
+import { getAppStateMeta, formatShortTimestamp } from '../utils/monitoring';
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -20,6 +21,7 @@ export default function Dashboard() {
   const [remediationsCount, setRemediationsCount] = useState(0);
   const [recentRemediations, setRecentRemediations] = useState([]);
   const [systemStatus, setSystemStatus] = useState(null);
+  const [monitoringOverview, setMonitoringOverview] = useState(null);
   const [liveClock, setLiveClock] = useState('');
   const [calculatedMttr, setCalculatedMttr] = useState('N/A');
 
@@ -45,12 +47,13 @@ export default function Dashboard() {
       setError(null);
 
       // Concurrent fetch of all dashboard sources
-      const [statsRes, incListRes, tasksRes, remListRes, sysRes] = await Promise.allSettled([
+      const [statsRes, incListRes, tasksRes, remListRes, sysRes, monRes] = await Promise.allSettled([
         incidentsAPI.getStats(),
         incidentsAPI.getAll({ limit: 5 }),
         tasksAPI.getAll(),
         remediationAPI.getAll({ limit: 4 }),
-        systemAPI.getStatus()
+        systemAPI.getStatus(),
+        monitoringAPI.getOverview()
       ]);
 
       // 1. Incident stats
@@ -104,7 +107,12 @@ export default function Dashboard() {
         setSystemStatus(null);
       }
 
-      const allFailed = [statsRes, incListRes, tasksRes, remListRes, sysRes].every(
+      // 6. Private monitored applications overview
+      if (monRes.status === 'fulfilled' && monRes.value) {
+        setMonitoringOverview(monRes.value);
+      }
+
+      const allFailed = [statsRes, incListRes, tasksRes, remListRes, sysRes, monRes].every(
         r => r.status === 'rejected'
       );
       if (allFailed) {
@@ -770,6 +778,100 @@ export default function Dashboard() {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Private Application Monitoring Summary (Isolated from Shared Cluster Incidents) */}
+      <div className="p-space-lg rounded-xl bg-surface-container-low shadow-sm flex flex-col gap-space-md border border-outline-variant/20">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="font-headline-md text-headline-md text-on-surface">
+                My Monitored Applications (Private Workspace)
+              </h2>
+              <span className="px-2 py-0.5 rounded bg-secondary/15 text-secondary font-label-code-sm text-label-code-sm font-semibold">
+                {monitoringOverview?.applications_summary?.total ?? 0} Registered
+              </span>
+            </div>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              Owner-private HTTPS endpoint checks and application incidents (separate from shared cluster alerts).
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => navigate('/applications')}
+              className="px-3 py-1.5 rounded bg-surface-container-high hover:bg-surface-bright text-on-surface font-label-code-sm text-label-code-sm font-semibold"
+            >
+              Manage Applications
+            </button>
+            <button
+              onClick={() => navigate('/monitoring')}
+              className="px-3 py-1.5 rounded bg-primary/20 hover:bg-primary/30 text-primary font-label-code-sm text-label-code-sm font-semibold"
+            >
+              View Monitoring
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-space-sm">
+          <div className="p-3 rounded bg-surface-container-lowest">
+            <span className="font-label-code-sm text-outline uppercase">Healthy</span>
+            <div className="font-label-code-lg text-[22px] font-bold text-tertiary">
+              {monitoringOverview?.applications_summary?.healthy ?? 0}
+            </div>
+          </div>
+          <div className="p-3 rounded bg-surface-container-lowest">
+            <span className="font-label-code-sm text-outline uppercase">Degraded</span>
+            <div className="font-label-code-lg text-[22px] font-bold text-[#f59e0b]">
+              {monitoringOverview?.applications_summary?.degraded ?? 0}
+            </div>
+          </div>
+          <div className="p-3 rounded bg-surface-container-lowest">
+            <span className="font-label-code-sm text-outline uppercase">Down</span>
+            <div className="font-label-code-lg text-[22px] font-bold text-error">
+              {monitoringOverview?.applications_summary?.down ?? 0}
+            </div>
+          </div>
+          <div className="p-3 rounded bg-surface-container-lowest">
+            <span className="font-label-code-sm text-outline uppercase">App Firing Incidents</span>
+            <div className="font-label-code-lg text-[22px] font-bold text-error">
+              {monitoringOverview?.incidents_summary?.by_status?.firing ?? 0}
+            </div>
+          </div>
+          <div className="p-3 rounded bg-surface-container-lowest">
+            <span className="font-label-code-sm text-outline uppercase">App Resolved</span>
+            <div className="font-label-code-lg text-[22px] font-bold text-tertiary">
+              {monitoringOverview?.incidents_summary?.by_status?.resolved ?? 0}
+            </div>
+          </div>
+        </div>
+
+        {monitoringOverview?.applications && monitoringOverview.applications.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-space-sm">
+            {monitoringOverview.applications.map((app) => {
+              const appMeta = getAppStateMeta(app.display_state || app.current_state);
+              return (
+                <div
+                  key={app.id}
+                  onClick={() => navigate(`/monitoring?appId=${app.id}`)}
+                  className="p-3 rounded bg-surface-container-lowest border border-outline-variant/20 hover:border-secondary/40 cursor-pointer transition-colors flex flex-col gap-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-label-code-sm font-bold text-on-surface truncate">{app.name}</span>
+                    <span className={`px-1.5 py-0.5 rounded border font-label-code-sm text-[10px] font-semibold ${appMeta.badgeClass}`}>
+                      {appMeta.label}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[11px] text-secondary truncate">{app.target_url}</span>
+                  <div className="flex items-center justify-between text-[11px] text-outline pt-1">
+                    <span>{app.last_status_code ? `HTTP ${app.last_status_code}` : 'No status'}</span>
+                    <span>{app.last_response_time_ms !== null && app.last_response_time_ms !== undefined ? `${app.last_response_time_ms}ms` : '—'}</span>
+                    <span>{formatShortTimestamp(app.last_checked_at)}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
